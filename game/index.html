@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lanternfall Harbor — 雾港灯塔 · 光桥守夜人</title>
+<meta name="description" content="A maze where the road is light: turn the lighthouse beam to crystallise bridges over fog-water, and walk them before the afterglow dies.">
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    overflow: hidden;
+    background: #0B1D2E;
+    font-family: Georgia, "Songti SC", "STSong", serif;
+  }
+  #game {
+    position: fixed;
+    inset: 0;
+    display: block;
+    touch-action: none;
+    cursor: crosshair;
+  }
+  /* Read aloud, never shown: the status line screen readers announce. */
+  #status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+</style>
+</head>
+<body>
+<canvas id="game" aria-label="Lanternfall Harbor: aim the lighthouse beam with the mouse or Q and E to light bridges over the fog-water, walk with WASD, arrow keys or clicks, and reach the vermilion exit gate."></canvas>
+<p id="status" role="status" aria-live="polite"></p>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>
