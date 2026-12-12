@@ -1,0 +1,1134 @@
+// Isometric harbour diorama renderer for Lanternfall Harbor.
+//
+// Everything is procedural Canvas 2D: tapered striped lighthouse with
+// gallery and lens room, fisher houses with pitched tile roofs and warm
+// windows, moored boats with lantern reflections, reef rocks with foam,
+// piers, buoys, stone quays with brick sides, and light-bridges that
+// crystallise out of fog-water. One palette throughout: deep indigo night,
+// fog teal-grey, warm lamp yellow, and a single vermilion accent that
+// always means "the way out".
+
+import { cellAt } from './levels.js';
+import { clamp, lerp, makeRng } from './prng.js';
+
+export const PAL = {
+  ink: '#0B1D2E',
+  deep: '#0E2739',
+  water: '#123146',
+  waterHi: '#1B4258',
+  fog: '#7FA7A6',
+  fogDim: '#4E6E72',
+  stone: '#5D6B73',
+  stoneDark: '#3E4C55',
+  stoneLit: '#93A0A0',
+  roof: '#31485C',
+  roofLit: '#4A657C',
+  wall: '#6B7A80',
+  wallLit: '#A8B2AC',
+  lamp: '#F6E7A8',
+  lampDeep: '#E8B95C',
+  vermilion: '#E2543C',
+  vermilionDark: '#A83A28',
+  wood: '#5C4632',
+  woodLit: '#8A6B4A',
+  paper: '#EFE6CF',
+};
+
+// Fit the 14x9 board into the canvas with room for the HUD corners and
+// the lighthouse tower above the back row.
+export function makeView(w, h, level) {
+  const scale = Math.min(w / 1180, h / 660);
+  const tw = 76 * scale;
+  const th = tw / 2;
+  const boardW = (level.w + level.h) * tw / 2;
+  const boardH = (level.w + level.h) * th / 2;
+  return {
+    w, h, scale, tw, th,
+    ox: w / 2 - ((level.w - level.h) * tw / 4) - boardW * 0.0,
+    oy: h / 2 - boardH / 2 + 46 * scale,
+  };
+}
+
+// Grid (x east, y south, z up) to screen. Cell centres sit at x+0.5.
+export function project(view, x, y, z = 0) {
+  return {
+    x: view.ox + (x - y) * view.tw / 2,
+    y: view.oy + (x + y) * view.th / 2 - z * view.scale,
+  };
+}
+
+// Inverse projection onto the ground plane, for mouse aim and clicks.
+export function unproject(view, sx, sy) {
+  const a = (sx - view.ox) / (view.tw / 2);
+  const b = (sy - view.oy) / (view.th / 2);
+  return { x: (a + b) / 2, y: (b - a) / 2 };
+}
+
+function diamond(ctx, view, x, y, z, inset = 0) {
+  const c = project(view, x + 0.5, y + 0.5, z);
+  const hw = view.tw / 2 - inset;
+  const hh = view.th / 2 - inset / 2;
+  ctx.beginPath();
+  ctx.moveTo(c.x, c.y - hh);
+  ctx.lineTo(c.x + hw, c.y);
+  ctx.lineTo(c.x, c.y + hh);
+  ctx.lineTo(c.x - hw, c.y);
+  ctx.closePath();
+  return c;
+}
+
+function poly(ctx, points, fill) {
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) ctx.lineTo(points[i].x, points[i].y);
+  ctx.closePath();
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+}
+
+// Mix two hex colours; t=0 gives a, t=1 gives b.
+export function mix(a, b, t) {
+  const pa = [1, 3, 5].map((i) => parseInt(a.substr(i, 2), 16));
+  const pb = [1, 3, 5].map((i) => parseInt(b.substr(i, 2), 16));
+  const c = pa.map((v, i) => Math.round(lerp(v, pb[i], clamp(t, 0, 1))));
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
+}
+
+// Seeded decoration for one level: boats, rocks, buoys, stars, window
+// patterns, stone noise. Same seed, same harbour, every run.
+export function makeDecor(level) {
+  const rng = makeRng(`lanternfall-${level.index}-${level.name}`);
+  const boats = [];
+  for (let i = 0; i < 7; i++) {
+    let bx = rng.range(-3.4, level.w + 2.4);
+    const by = rng.pick([-1.15, -0.75, level.h + 0.7, level.h + 1.5]) + rng.range(-0.3, 0.3);
+    if (by < 0 && bx > 2.5 && bx < 10.5) bx -= 7.5; // keep the lighthouse skyline clear
+    boats.push({
+      x: bx,
+      y: by,
+      s: rng.range(0.7, 1.25),
+      flip: rng.chance(0.5) ? -1 : 1,
+      phase: rng.range(0, 6.28),
+      hue: rng.pick(['#7A4A3A', '#3E5A66', '#6B5A3E', '#54423A']),
+    });
+  }
+  const rocks = [];
+  for (let i = 0; i < 16; i++) {
+    rocks.push({
+      x: rng.range(-3.2, level.w + 2.2),
+      y: rng.pick([-1.4, -0.8, level.h + 0.4, level.h + 1.4]) + rng.range(-0.5, 0.5),
+      s: rng.range(0.35, 1.0),
+      seed: rng.int(1, 9999),
+    });
+  }
+  const buoys = [];
+  for (let i = 0; i < 5; i++) {
+    buoys.push({
+      x: rng.range(-2.5, level.w + 1.5),
+      y: rng.pick([-1.6, level.h + 1.0]) + rng.range(-0.4, 0.4),
+      phase: rng.range(0, 6.28),
+      red: i % 2 === 0,
+    });
+  }
+  const stars = [];
+  for (let i = 0; i < 130; i++) {
+    stars.push({ x: rng.next(), y: rng.next() * 0.42, r: rng.range(0.5, 1.6), tw: rng.range(0, 6.28) });
+  }
+  const windows = new Map();
+  const noise = new Map();
+  for (let y = 0; y < level.h; y++) {
+    for (let x = 0; x < level.w; x++) {
+      const key = y * level.w + x;
+      windows.set(key, [rng.chance(0.8), rng.chance(0.65), rng.chance(0.5), rng.range(0, 6.28)]);
+      const dots = [];
+      for (let i = 0; i < 7; i++) dots.push([rng.range(-0.36, 0.36), rng.range(-0.36, 0.36), rng.range(0.5, 1.4)]);
+      noise.set(key, dots);
+    }
+  }
+  const waves = [];
+  for (let i = 0; i < 90; i++) {
+    waves.push({ x: rng.range(-4, level.w + 3), y: rng.range(-3, level.h + 2.4), len: rng.range(0.3, 0.9), phase: rng.range(0, 6.28) });
+  }
+  return { boats, rocks, buoys, stars, windows, noise, waves };
+}
+
+function drawSkyAndSea(ctx, state, view, t) {
+  const { w, h } = view;
+  const dawn = state.level.dawn;
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  if (dawn) {
+    grad.addColorStop(0, '#22344E');
+    grad.addColorStop(0.42, '#4E5468');
+    grad.addColorStop(0.58, '#96705E');
+    grad.addColorStop(0.72, '#27455C');
+    grad.addColorStop(1, '#0E2739');
+  } else {
+    grad.addColorStop(0, '#081826');
+    grad.addColorStop(0.45, '#0B2233');
+    grad.addColorStop(0.62, '#102E42');
+    grad.addColorStop(1, '#0A1F30');
+  }
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Stars and a low moon (or the first dawn glow) behind the harbour.
+  if (!dawn) {
+    for (const s of state.decor.stars) {
+      const a = 0.25 + 0.55 * (0.5 + 0.5 * Math.sin(t * 1.3 + s.tw));
+      ctx.fillStyle = `rgba(230,238,240,${a.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(s.x * w, s.y * h, s.r, 0, 6.283);
+      ctx.fill();
+    }
+    const mx = w * 0.905;
+    const my = h * 0.26;
+    const glow = ctx.createRadialGradient(mx, my, 4, mx, my, 90 * view.scale);
+    glow.addColorStop(0, 'rgba(240,240,220,0.35)');
+    glow.addColorStop(1, 'rgba(240,240,220,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(mx - 100 * view.scale, my - 100 * view.scale, 200 * view.scale, 200 * view.scale);
+    ctx.fillStyle = '#E9EAD8';
+    ctx.beginPath(); ctx.arc(mx, my, 17 * view.scale, 0, 6.283); ctx.fill();
+    ctx.fillStyle = 'rgba(11,29,46,0.85)';
+    ctx.beginPath(); ctx.arc(mx + 9 * view.scale, my - 5 * view.scale, 14 * view.scale, 0, 6.283); ctx.fill();
+  } else {
+    const gx = w * 0.82;
+    const gy = h * 0.52;
+    const glow = ctx.createRadialGradient(gx, gy, 6, gx, gy, 340 * view.scale);
+    glow.addColorStop(0, 'rgba(246,205,140,0.55)');
+    glow.addColorStop(0.5, 'rgba(226,140,90,0.18)');
+    glow.addColorStop(1, 'rgba(226,140,90,0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  // Distant headlands: two fog-layered silhouettes.
+  ctx.fillStyle = dawn ? 'rgba(46,58,78,0.75)' : 'rgba(16,38,54,0.9)';
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.40);
+  ctx.quadraticCurveTo(w * 0.16, h * 0.26, w * 0.34, h * 0.38);
+  ctx.quadraticCurveTo(w * 0.5, h * 0.30, w * 0.68, h * 0.40);
+  ctx.quadraticCurveTo(w * 0.86, h * 0.28, w, h * 0.38);
+  ctx.lineTo(w, h * 0.46); ctx.lineTo(0, h * 0.46);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = dawn ? 'rgba(36,48,66,0.85)' : 'rgba(11,29,44,0.95)';
+  ctx.beginPath();
+  ctx.moveTo(0, h * 0.47);
+  ctx.quadraticCurveTo(w * 0.22, h * 0.36, w * 0.44, h * 0.46);
+  ctx.quadraticCurveTo(w * 0.66, h * 0.38, w * 0.88, h * 0.47);
+  ctx.lineTo(w, h * 0.52); ctx.lineTo(0, h * 0.52);
+  ctx.closePath(); ctx.fill();
+
+  // Layered wave strokes on the open water around the board.
+  ctx.lineCap = 'round';
+  for (const wave of state.decor.waves) {
+    const p = project(view, wave.x, wave.y, 0);
+    if (p.x < -40 || p.x > w + 40 || p.y < h * 0.34 || p.y > h + 20) continue;
+    const sway = Math.sin(t * 0.9 + wave.phase) * 3 * view.scale;
+    const len = wave.len * view.tw * 0.5;
+    ctx.strokeStyle = 'rgba(127,167,166,0.20)';
+    ctx.lineWidth = 1.4 * view.scale;
+    ctx.beginPath();
+    ctx.moveTo(p.x - len / 2 + sway, p.y);
+    ctx.quadraticCurveTo(p.x + sway, p.y - 2.4 * view.scale, p.x + len / 2 + sway, p.y);
+    ctx.stroke();
+  }
+}
+
+// Brightness of a cell: beam energy now, or the fading residual afterglow.
+export function cellLight(state, x, y) {
+  const key = y * state.level.w + x;
+  const lit = state.lit.get(key) || 0;
+  const residual = state.residual.get(key) || 0;
+  const residualFrac = state.residualMax > 0 ? clamp(residual / state.residualMax, 0, 1) : 0;
+  return { lit, residualFrac, glow: Math.max(lit, residualFrac * 0.72) };
+}
+
+function drawTile(ctx, state, view, x, y, t) {
+  const level = state.level;
+  const ch = cellAt(level, x, y);
+  const { lit, residualFrac, glow } = cellLight(state, x, y);
+  const s = view.scale;
+
+  if (ch === '~') {
+    // Deep channel: dark water with a foam lip against solid neighbours.
+    diamond(ctx, view, x, y, 0);
+    ctx.fillStyle = mix(PAL.water, PAL.waterHi, glow * 0.8);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(127,167,166,0.10)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    return;
+  }
+
+  const isBridge = '.FGo'.includes(ch);
+  const isSolid = '#KXC*'.includes(ch);
+
+  if (isBridge) {
+    // The fog-water base is always faintly visible so the maze reads even
+    // in darkness; light crystallises it into a planked bridge.
+    diamond(ctx, view, x, y, 0);
+    ctx.fillStyle = mix('#16303F', '#2A4A56', glow);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(150,190,188,${0.26 + glow * 0.3})`;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    if (glow > 0.03) {
+      const lift = 3 + glow * 5;
+      const c = diamond(ctx, view, x, y, lift, 6 * s);
+      const warm = ch === 'G' ? '#F2C879' : PAL.lamp;
+      ctx.fillStyle = mix('#6E5A3E', '#E8CF96', 0.18 + glow * 0.72);
+      ctx.globalAlpha = 0.30 + glow * 0.62;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+      // Plank seams across the bridge deck.
+      ctx.strokeStyle = `rgba(92,70,50,${0.25 + glow * 0.45})`;
+      ctx.lineWidth = 1.1 * s;
+      for (const f of [-0.22, 0, 0.22]) {
+        const a = project(view, x + 0.5 + f, y + 0.14, lift);
+        const b = project(view, x + 0.5 + f, y + 0.86, lift);
+        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      }
+      // Crystallised rim: bright edge while lit, ember edge on residual.
+      diamond(ctx, view, x, y, lift, 6 * s);
+      ctx.strokeStyle = lit > 0.03
+        ? `rgba(255,244,196,${0.55 + lit * 0.45})`
+        : `rgba(232,185,92,${residualFrac * 0.8})`;
+      ctx.lineWidth = 1.8 * s;
+      ctx.stroke();
+      // Reflection smear under a lit bridge.
+      ctx.fillStyle = `rgba(246,231,168,${glow * 0.10})`;
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y + view.th * 0.75, view.tw * 0.34, view.th * 0.3, 0, 0, 6.283);
+      ctx.fill();
+    }
+    if (ch === 'F') drawFogBank(ctx, view, x, y, t, glow);
+    if (ch === 'G') drawTideGate(ctx, state, view, x, y, lit, t);
+    return;
+  }
+
+  if (isSolid || ch === 'H' || ch === 'S' || ch === 'R' || ch === 'M' || ch === 'N' || ch === 'P' || ch === 'L') {
+    // Stone quay block: brick sides, speckled top, brighter when lit.
+    const lift = level.rooftops && ch === '#' ? 26 : 11;
+    const top = project(view, x + 0.5, y + 0.5, lift);
+    const hw = view.tw / 2;
+    const hh = view.th / 2;
+    const drop = lift * s;
+    // South-west and south-east faces.
+    poly(ctx, [
+      { x: top.x - hw, y: top.y }, { x: top.x, y: top.y + hh },
+      { x: top.x, y: top.y + hh + drop }, { x: top.x - hw, y: top.y + drop },
+    ], mix('#2C3A42', '#54626A', glow));
+    poly(ctx, [
+      { x: top.x, y: top.y + hh }, { x: top.x + hw, y: top.y },
+      { x: top.x + hw, y: top.y + drop }, { x: top.x, y: top.y + hh + drop },
+    ], mix('#232F38', '#43525B', glow));
+    // Brick courses on the faces.
+    ctx.strokeStyle = `rgba(11,29,46,${0.35 - glow * 0.12})`;
+    ctx.lineWidth = 1;
+    for (const f of [0.36, 0.68]) {
+      ctx.beginPath();
+      ctx.moveTo(top.x - hw, top.y + drop * f);
+      ctx.lineTo(top.x, top.y + hh + drop * f);
+      ctx.lineTo(top.x + hw, top.y + drop * f);
+      ctx.stroke();
+    }
+    diamond(ctx, view, x, y, lift);
+    ctx.fillStyle = mix(level.rooftops && ch === '#' ? '#3A4E60' : '#46565F',
+      level.rooftops && ch === '#' ? '#6E87A0' : PAL.stoneLit, glow);
+    ctx.fill();
+    ctx.strokeStyle = `rgba(11,29,46,0.5)`;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    // Stone speckle / roof-tile noise from the seeded decor.
+    const dots = state.decor.noise.get(y * level.w + x) || [];
+    ctx.fillStyle = `rgba(239,230,207,${0.05 + glow * 0.13})`;
+    for (const [dx, dy, r] of dots) {
+      const p = project(view, x + 0.5 + dx, y + 0.5 + dy, lift);
+      ctx.beginPath(); ctx.arc(p.x, p.y, r * s, 0, 6.283); ctx.fill();
+    }
+    if (level.rooftops && ch === '#') {
+      // Roof ridge line so rooftop cells read as roofs, not quays.
+      const a = project(view, x + 0.16, y + 0.5, lift + 5);
+      const b = project(view, x + 0.84, y + 0.5, lift + 5);
+      ctx.strokeStyle = `rgba(20,34,46,${0.55 - glow * 0.2})`;
+      ctx.lineWidth = 2.2 * s;
+      ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+    }
+    // Foam where stone meets water.
+    ctx.strokeStyle = `rgba(210,228,224,${0.16 + 0.1 * Math.sin(t * 1.7 + x * 1.3 + y)})`;
+    ctx.lineWidth = 1.3 * s;
+    ctx.beginPath();
+    ctx.moveTo(top.x - hw, top.y + drop);
+    ctx.lineTo(top.x, top.y + hh + drop);
+    ctx.lineTo(top.x + hw, top.y + drop);
+    ctx.stroke();
+  }
+}
+
+function drawFogBank(ctx, view, x, y, t, glow) {
+  const s = view.scale;
+  for (let i = 0; i < 4; i++) {
+    const wob = Math.sin(t * 0.5 + i * 1.7 + x * 2.1 + y) * 4 * s;
+    const p = project(view, x + 0.5 + (i - 1.5) * 0.17, y + 0.5 + ((i % 2) - 0.5) * 0.24, 10 + i * 3);
+    const r = view.tw * (0.30 - i * 0.035);
+    const g = ctx.createRadialGradient(p.x + wob, p.y, 2, p.x + wob, p.y, r);
+    const a = 0.34 - glow * 0.16;
+    g.addColorStop(0, `rgba(178,202,200,${a})`);
+    g.addColorStop(1, 'rgba(178,202,200,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(p.x + wob, p.y, r, r * 0.42, 0, 0, 6.283);
+    ctx.fill();
+  }
+}
+
+function drawTideGate(ctx, state, view, x, y, lit, t) {
+  const s = view.scale;
+  const open = lit > 0.03;
+  const lift = open ? 26 : 7;
+  for (const side of [-0.34, 0.34]) {
+    const base = project(view, x + 0.5 + side, y + 0.5, 4);
+    const topP = project(view, x + 0.5 + side, y + 0.5, 40);
+    ctx.strokeStyle = mix('#3A2E22', PAL.woodLit, lit);
+    ctx.lineWidth = 5 * s;
+    ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(topP.x, topP.y); ctx.stroke();
+    ctx.fillStyle = open ? PAL.lamp : '#5A6B72';
+    ctx.beginPath(); ctx.arc(topP.x, topP.y - 3 * s, 3.4 * s, 0, 6.283); ctx.fill();
+  }
+  // The barred gate itself rises while the beam holds it.
+  const a = project(view, x + 0.16, y + 0.5, lift);
+  const b = project(view, x + 0.84, y + 0.5, lift);
+  ctx.strokeStyle = open ? 'rgba(246,231,168,0.9)' : 'rgba(120,140,146,0.85)';
+  ctx.lineWidth = 3 * s;
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  ctx.lineWidth = 2 * s;
+  for (let i = 0; i <= 4; i++) {
+    const gx = lerp(x + 0.2, x + 0.8, i / 4);
+    const topP = project(view, gx, y + 0.5, lift);
+    const botP = project(view, gx, y + 0.5, Math.max(2, lift - 16));
+    ctx.beginPath(); ctx.moveTo(topP.x, topP.y); ctx.lineTo(botP.x, botP.y); ctx.stroke();
+  }
+  if (open) {
+    const c = project(view, x + 0.5, y + 0.5, 16);
+    const g = ctx.createRadialGradient(c.x, c.y, 2, c.x, c.y, view.tw * 0.7);
+    g.addColorStop(0, 'rgba(246,231,168,0.30)');
+    g.addColorStop(1, 'rgba(246,231,168,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(c.x - view.tw * 0.7, c.y - view.tw * 0.7, view.tw * 1.4, view.tw * 1.4);
+  }
+}
+
+// A long soft shadow thrown away from the lighthouse: this is the blind
+// wedge that cuts a bridge, drawn so the player can plan around it.
+function drawLongShadow(ctx, state, view, x, y, height) {
+  const lh = state.level.lighthouse;
+  const dx = x + 0.5 - (lh.x + 0.5);
+  const dy = y + 0.5 - (lh.y + 0.5);
+  const len = Math.hypot(dx, dy) || 1;
+  const ux = dx / len;
+  const uy = dy / len;
+  const reach = height / 22;
+  const px = -uy * 0.34;
+  const py = ux * 0.34;
+  const pts = [
+    project(view, x + 0.5 + px, y + 0.5 + py, 1),
+    project(view, x + 0.5 - px, y + 0.5 - py, 1),
+    project(view, x + 0.5 - px + ux * reach, y + 0.5 - py + uy * reach, 1),
+    project(view, x + 0.5 + px + ux * reach, y + 0.5 + py + uy * reach, 1),
+  ];
+  poly(ctx, pts, 'rgba(4,14,24,0.34)');
+}
+
+function drawHouse(ctx, state, view, x, y, t) {
+  const s = view.scale;
+  const { glow } = cellLight(state, x, y);
+  drawLongShadow(ctx, state, view, x, y, 52);
+  const base = 11;
+  const wallH = 34;
+  const inset = 0.14;
+  const corners = [
+    project(view, x + inset, y + inset, base),
+    project(view, x + 1 - inset, y + inset, base),
+    project(view, x + 1 - inset, y + 1 - inset, base),
+    project(view, x + inset, y + 1 - inset, base),
+  ];
+  const tops = corners.map((p) => ({ x: p.x, y: p.y - wallH * s }));
+  // South-west wall (with door) and south-east wall (with windows).
+  poly(ctx, [corners[3], corners[2], tops[2], tops[3]], mix('#46545C', PAL.wallLit, glow * 0.85));
+  poly(ctx, [corners[2], corners[1], tops[1], tops[2]], mix('#39474F', '#8E9C96', glow * 0.85));
+  // Timber framing.
+  ctx.strokeStyle = `rgba(40,30,20,${0.5 - glow * 0.18})`;
+  ctx.lineWidth = 1.6 * s;
+  ctx.beginPath();
+  ctx.moveTo(corners[3].x, corners[3].y); ctx.lineTo(tops[3].x, tops[3].y);
+  ctx.moveTo(corners[2].x, corners[2].y); ctx.lineTo(tops[2].x, tops[2].y);
+  ctx.moveTo(corners[1].x, corners[1].y); ctx.lineTo(tops[1].x, tops[1].y);
+  ctx.stroke();
+  // Warm windows, breathing faintly; lit even in darkness so the maze
+  // structure never disappears.
+  const win = state.decor.windows.get(y * state.level.w + x) || [true, true, false, 0];
+  const flicker = 0.82 + 0.18 * Math.sin(t * 2.2 + win[3]);
+  const windowAt = (fx, fy, on) => {
+    const p = project(view, x + fx, y + fy, base + wallH * 0.55);
+    const ww = 7.5 * s;
+    const wh = 10 * s;
+    ctx.fillStyle = on ? `rgba(246,205,120,${0.92 * flicker})` : 'rgba(24,40,54,0.9)';
+    ctx.fillRect(p.x - ww / 2, p.y - wh / 2, ww, wh);
+    ctx.strokeStyle = 'rgba(40,30,20,0.8)';
+    ctx.lineWidth = 1.2 * s;
+    ctx.strokeRect(p.x - ww / 2, p.y - wh / 2, ww, wh);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.y - wh / 2); ctx.lineTo(p.x, p.y + wh / 2);
+    ctx.stroke();
+    if (on) {
+      const g = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, 22 * s);
+      g.addColorStop(0, 'rgba(246,205,120,0.28)');
+      g.addColorStop(1, 'rgba(246,205,120,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(p.x - 22 * s, p.y - 22 * s, 44 * s, 44 * s);
+    }
+  };
+  windowAt(0.30, 0.87, win[0]);
+  windowAt(0.68, 0.87, win[1]);
+  windowAt(0.87, 0.38, win[2]);
+  // Door on the south-west face.
+  const door = project(view, x + 0.5, y + 0.87, base);
+  ctx.fillStyle = mix('#2E2118', '#5C4632', glow);
+  ctx.fillRect(door.x - 5 * s, door.y - 17 * s, 10 * s, 17 * s);
+  ctx.fillStyle = PAL.lamp;
+  ctx.beginPath(); ctx.arc(door.x + 3 * s, door.y - 8 * s, 1.3 * s, 0, 6.283); ctx.fill();
+
+  // Pitched tile roof with ridge, eaves and a chimney.
+  const ridgeY = base + wallH + 17;
+  const r1 = project(view, x + 0.5, y + 0.06, ridgeY);
+  const r2 = project(view, x + 0.5, y + 0.94, ridgeY);
+  const eave = 0.04;
+  const e1 = project(view, x + eave, y + eave, base + wallH);
+  const e2 = project(view, x + 1 - eave, y + eave, base + wallH);
+  const e3 = project(view, x + 1 - eave, y + 1 - eave, base + wallH);
+  const e4 = project(view, x + eave, y + 1 - eave, base + wallH);
+  poly(ctx, [e4, e3, r2], mix('#263A4C', '#58748C', glow));
+  poly(ctx, [e3, e2, r1, r2], mix('#1E3040', '#48647C', glow));
+  poly(ctx, [e2, e1, r1], mix('#22364A', '#506C84', glow));
+  // Roof tile courses.
+  ctx.strokeStyle = `rgba(11,29,46,${0.4 - glow * 0.15})`;
+  ctx.lineWidth = 1.1 * s;
+  for (const f of [0.33, 0.66]) {
+    const a = { x: lerp(e4.x, r2.x, f), y: lerp(e4.y, r2.y, f) };
+    const b = { x: lerp(e3.x, r2.x, f), y: lerp(e3.y, r2.y, f) };
+    const c = { x: lerp(e2.x, r1.x, f), y: lerp(e2.y, r1.y, f) };
+    ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.stroke();
+  }
+  ctx.strokeStyle = mix('#16242F', '#7E97A8', glow);
+  ctx.lineWidth = 2.4 * s;
+  ctx.beginPath(); ctx.moveTo(r1.x, r1.y); ctx.lineTo(r2.x, r2.y); ctx.stroke();
+  // Chimney with a thread of smoke.
+  const chBase = project(view, x + 0.72, y + 0.30, ridgeY - 4);
+  ctx.fillStyle = mix('#4A3A34', '#8A6E62', glow);
+  ctx.fillRect(chBase.x - 4 * s, chBase.y - 13 * s, 8 * s, 13 * s);
+  ctx.fillStyle = 'rgba(200,216,214,0.20)';
+  for (let i = 0; i < 3; i++) {
+    const drift = ((t * 0.14 + i / 3 + (x * 7 + y * 3) % 1) % 1);
+    ctx.beginPath();
+    ctx.arc(chBase.x + drift * 16 * s, chBase.y - 16 * s - drift * 30 * s, (3 + drift * 7) * s, 0, 6.283);
+    ctx.fill();
+  }
+}
+
+export function lighthouseLens(state, view) {
+  const lh = state.level.lighthouse;
+  return project(view, lh.x + 0.5, lh.y + 0.5, 132);
+}
+
+function drawLighthouse(ctx, state, view, x, y, t) {
+  const s = view.scale;
+  const c = project(view, x + 0.5, y + 0.5, 11);
+  const towerH = 104 * s;
+  const baseW = 21 * s;
+  const topW = 13 * s;
+  // Tapered tower with vermilion and cream bands, shaded on the east side.
+  const bands = 5;
+  for (let i = 0; i < bands; i++) {
+    const f0 = i / bands;
+    const f1 = (i + 1) / bands;
+    const w0 = lerp(baseW, topW, f0);
+    const w1 = lerp(baseW, topW, f1);
+    const y0 = c.y - towerH * f0;
+    const y1 = c.y - towerH * f1;
+    const band = i % 2 === 0 ? PAL.vermilion : '#E8E0CC';
+    const bandDark = i % 2 === 0 ? PAL.vermilionDark : '#B8AE96';
+    poly(ctx, [
+      { x: c.x - w0, y: y0 }, { x: c.x, y: y0 }, { x: c.x, y: y1 }, { x: c.x - w1, y: y1 },
+    ], band);
+    poly(ctx, [
+      { x: c.x, y: y0 }, { x: c.x + w0, y: y0 }, { x: c.x + w1, y: y1 }, { x: c.x, y: y1 },
+    ], bandDark);
+  }
+  // Stone plinth and a small door with a lamp.
+  ctx.fillStyle = '#3E4C55';
+  ctx.beginPath();
+  ctx.ellipse(c.x, c.y + 2 * s, baseW * 1.25, baseW * 0.42, 0, 0, 6.283);
+  ctx.fill();
+  ctx.fillStyle = '#2E2118';
+  ctx.fillRect(c.x - 4.5 * s, c.y - 16 * s, 9 * s, 16 * s);
+  ctx.fillStyle = PAL.lamp;
+  ctx.beginPath(); ctx.arc(c.x + 9 * s, c.y - 20 * s, 2.4 * s, 0, 6.283); ctx.fill();
+  // Gallery deck with railing posts.
+  const gy = c.y - towerH;
+  ctx.fillStyle = '#26343F';
+  ctx.beginPath();
+  ctx.ellipse(c.x, gy, topW * 1.65, topW * 0.55, 0, 0, 6.283);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(220,228,226,0.75)';
+  ctx.lineWidth = 1.4 * s;
+  for (let i = -3; i <= 3; i++) {
+    const px = c.x + i * topW * 0.42;
+    const py = gy + Math.abs(i) * 1.1 * s;
+    ctx.beginPath(); ctx.moveTo(px, py); ctx.lineTo(px, py - 8 * s); ctx.stroke();
+  }
+  ctx.beginPath();
+  ctx.ellipse(c.x, gy - 8 * s, topW * 1.55, topW * 0.5, 0, 0.15, Math.PI - 0.15);
+  ctx.stroke();
+  // Lens room: glass, Fresnel rings, the burning lamp at its heart.
+  const lensY = gy - 17 * s;
+  const pulse = 0.9 + 0.1 * Math.sin(t * 2.4);
+  const halo = ctx.createRadialGradient(c.x, lensY, 2, c.x, lensY, 74 * s);
+  halo.addColorStop(0, `rgba(246,231,168,${0.5 * pulse})`);
+  halo.addColorStop(0.4, 'rgba(246,205,120,0.16)');
+  halo.addColorStop(1, 'rgba(246,205,120,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(c.x - 74 * s, lensY - 74 * s, 148 * s, 148 * s);
+  ctx.fillStyle = 'rgba(246,231,168,0.92)';
+  ctx.fillRect(c.x - topW * 0.72, lensY - 10 * s, topW * 1.44, 20 * s);
+  ctx.strokeStyle = 'rgba(120,84,30,0.85)';
+  ctx.lineWidth = 1.6 * s;
+  for (const f of [-0.45, -0.15, 0.15, 0.45]) {
+    ctx.beginPath();
+    ctx.moveTo(c.x + f * topW * 1.44, lensY - 10 * s);
+    ctx.lineTo(c.x + f * topW * 1.44, lensY + 10 * s);
+    ctx.stroke();
+  }
+  ctx.strokeRect(c.x - topW * 0.72, lensY - 10 * s, topW * 1.44, 20 * s);
+  // Cap roof and finial.
+  poly(ctx, [
+    { x: c.x - topW * 1.05, y: lensY - 10 * s },
+    { x: c.x + topW * 1.05, y: lensY - 10 * s },
+    { x: c.x, y: lensY - 27 * s },
+  ], '#22364A');
+  ctx.fillStyle = PAL.vermilion;
+  ctx.beginPath(); ctx.arc(c.x, lensY - 29 * s, 2.8 * s, 0, 6.283); ctx.fill();
+}
+
+function drawSailBoat(ctx, state, view, x, y, t, decorBoat = null) {
+  const s = view.scale * (decorBoat ? decorBoat.s : 1);
+  const flip = decorBoat ? decorBoat.flip : 1;
+  const phase = decorBoat ? decorBoat.phase : x * 1.7 + y;
+  const bob = Math.sin(t * 1.1 + phase) * 2.2 * s;
+  const c = project(view, x + 0.5, y + 0.5, 2);
+  c.y += bob;
+  if (!decorBoat) drawLongShadow(ctx, state, view, x, y, 58);
+  const hull = decorBoat ? decorBoat.hue : '#6B4232';
+  // Hull with a raised bow, waterline stripe and foam collar.
+  ctx.strokeStyle = 'rgba(210,228,224,0.35)';
+  ctx.lineWidth = 1.6 * s;
+  ctx.beginPath();
+  ctx.ellipse(c.x, c.y + 7 * s, 30 * s, 8 * s, 0, 0, 6.283);
+  ctx.stroke();
+  poly(ctx, [
+    { x: c.x - 27 * s * flip, y: c.y - 4 * s },
+    { x: c.x + 30 * s * flip, y: c.y - 9 * s },
+    { x: c.x + 20 * s * flip, y: c.y + 7 * s },
+    { x: c.x - 17 * s * flip, y: c.y + 7 * s },
+  ], hull);
+  poly(ctx, [
+    { x: c.x - 27 * s * flip, y: c.y - 4 * s },
+    { x: c.x + 30 * s * flip, y: c.y - 9 * s },
+    { x: c.x + 28 * s * flip, y: c.y - 5 * s },
+    { x: c.x - 25 * s * flip, y: c.y },
+  ], mix(hull, '#E8E0CC', 0.35));
+  // Mast, boom and a bellying sail that cuts the beam.
+  const mastTop = { x: c.x + 2 * s * flip, y: c.y - 58 * s };
+  ctx.strokeStyle = '#3A2C20';
+  ctx.lineWidth = 2.6 * s;
+  ctx.beginPath(); ctx.moveTo(c.x + 2 * s * flip, c.y - 4 * s); ctx.lineTo(mastTop.x, mastTop.y); ctx.stroke();
+  const belly = Math.sin(t * 0.8 + phase) * 2.5 * s;
+  ctx.beginPath();
+  ctx.moveTo(mastTop.x, mastTop.y + 3 * s);
+  ctx.quadraticCurveTo(c.x - 20 * s * flip - belly, c.y - 30 * s, c.x - 19 * s * flip, c.y - 8 * s);
+  ctx.lineTo(c.x + 2 * s * flip, c.y - 8 * s);
+  ctx.closePath();
+  ctx.fillStyle = decorBoat ? 'rgba(214,206,188,0.92)' : 'rgba(232,224,204,0.96)';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(92,70,50,0.55)';
+  ctx.lineWidth = 1.2 * s;
+  ctx.stroke();
+  // Vermilion pennant and the stern lantern with its reflection.
+  poly(ctx, [
+    mastTop,
+    { x: mastTop.x + 13 * s * flip, y: mastTop.y + 3.5 * s },
+    { x: mastTop.x, y: mastTop.y + 7 * s },
+  ], PAL.vermilion);
+  const lampP = { x: c.x - 24 * s * flip, y: c.y - 13 * s };
+  ctx.fillStyle = PAL.lamp;
+  ctx.beginPath(); ctx.arc(lampP.x, lampP.y, 3 * s, 0, 6.283); ctx.fill();
+  const refl = ctx.createLinearGradient(0, c.y + 8 * s, 0, c.y + 34 * s);
+  refl.addColorStop(0, 'rgba(246,205,120,0.4)');
+  refl.addColorStop(1, 'rgba(246,205,120,0)');
+  ctx.fillStyle = refl;
+  ctx.fillRect(lampP.x - 2 * s, c.y + 8 * s, 4 * s, 26 * s);
+}
+
+function drawMirror(ctx, state, view, x, y, plate, t) {
+  const s = view.scale;
+  const { lit } = cellLight(state, x, y);
+  const base = project(view, x + 0.5, y + 0.5, 6);
+  // Stone post on a small rock, brass frame, silvered plate.
+  poly(ctx, [
+    { x: base.x - 13 * s, y: base.y + 4 * s },
+    { x: base.x + 13 * s, y: base.y + 4 * s },
+    { x: base.x + 7 * s, y: base.y - 5 * s },
+    { x: base.x - 7 * s, y: base.y - 5 * s },
+  ], '#43525B');
+  ctx.strokeStyle = '#3A2C20';
+  ctx.lineWidth = 4 * s;
+  ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(base.x, base.y - 26 * s); ctx.stroke();
+  const c = { x: base.x, y: base.y - 38 * s };
+  const wHalf = 12.5 * s;
+  const hHalf = 16 * s;
+  const lean = plate === '/' ? -0.32 : 0.32;
+  const corners = [
+    { x: c.x - wHalf, y: c.y - hHalf + lean * wHalf },
+    { x: c.x + wHalf, y: c.y - hHalf - lean * wHalf },
+    { x: c.x + wHalf, y: c.y + hHalf - lean * wHalf },
+    { x: c.x - wHalf, y: c.y + hHalf + lean * wHalf },
+  ];
+  poly(ctx, corners, lit > 0.03 ? '#F2E8C4' : '#9FB6BC');
+  const sheen = ctx.createLinearGradient(c.x - wHalf, c.y - hHalf, c.x + wHalf, c.y + hHalf);
+  sheen.addColorStop(0, 'rgba(255,255,255,0.65)');
+  sheen.addColorStop(0.45, 'rgba(255,255,255,0.05)');
+  sheen.addColorStop(0.7, `rgba(246,231,168,${0.15 + lit * 0.6})`);
+  sheen.addColorStop(1, 'rgba(70,100,112,0.35)');
+  poly(ctx, corners, sheen);
+  ctx.strokeStyle = '#8A6B3A';
+  ctx.lineWidth = 3 * s;
+  ctx.beginPath();
+  ctx.moveTo(corners[0].x, corners[0].y);
+  for (const p of corners.slice(1)) ctx.lineTo(p.x, p.y);
+  ctx.closePath(); ctx.stroke();
+  if (lit > 0.03) {
+    // Star glint where the beam strikes.
+    const r = (10 + 4 * Math.sin(t * 5)) * s;
+    ctx.strokeStyle = `rgba(255,248,214,${0.55 + lit * 0.45})`;
+    ctx.lineWidth = 1.8 * s;
+    ctx.beginPath();
+    ctx.moveTo(c.x - r, c.y); ctx.lineTo(c.x + r, c.y);
+    ctx.moveTo(c.x, c.y - r); ctx.lineTo(c.x, c.y + r);
+    ctx.stroke();
+  }
+}
+
+function drawPrism(ctx, state, view, x, y, t) {
+  const s = view.scale;
+  const { lit } = cellLight(state, x, y);
+  const base = project(view, x + 0.5, y + 0.5, 6);
+  poly(ctx, [
+    { x: base.x - 14 * s, y: base.y + 5 * s },
+    { x: base.x + 14 * s, y: base.y + 5 * s },
+    { x: base.x + 8 * s, y: base.y - 4 * s },
+    { x: base.x - 8 * s, y: base.y - 4 * s },
+  ], '#43525B');
+  ctx.strokeStyle = '#3A2C20';
+  ctx.lineWidth = 4 * s;
+  ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.lineTo(base.x, base.y - 20 * s); ctx.stroke();
+  const c = { x: base.x, y: base.y - 40 * s + Math.sin(t * 1.6) * 2 * s };
+  const r = 17 * s;
+  const facets = [
+    [{ x: c.x, y: c.y - r }, { x: c.x + r * 0.82, y: c.y + r * 0.62 }, { x: c.x, y: c.y + r * 0.3 }],
+    [{ x: c.x, y: c.y - r }, { x: c.x, y: c.y + r * 0.3 }, { x: c.x - r * 0.82, y: c.y + r * 0.62 }],
+    [{ x: c.x - r * 0.82, y: c.y + r * 0.62 }, { x: c.x, y: c.y + r * 0.3 }, { x: c.x + r * 0.82, y: c.y + r * 0.62 }],
+  ];
+  const cols = lit > 0.03
+    ? ['rgba(246,231,168,0.95)', 'rgba(178,220,214,0.9)', 'rgba(226,140,110,0.85)']
+    : ['rgba(150,190,196,0.85)', 'rgba(110,150,160,0.85)', 'rgba(90,124,138,0.85)'];
+  facets.forEach((f, i) => poly(ctx, f, cols[i]));
+  ctx.strokeStyle = 'rgba(239,230,207,0.8)';
+  ctx.lineWidth = 1.4 * s;
+  ctx.beginPath();
+  ctx.moveTo(c.x, c.y - r);
+  ctx.lineTo(c.x + r * 0.82, c.y + r * 0.62);
+  ctx.lineTo(c.x - r * 0.82, c.y + r * 0.62);
+  ctx.closePath(); ctx.stroke();
+  if (lit > 0.03) {
+    const g = ctx.createRadialGradient(c.x, c.y, 2, c.x, c.y, 46 * s);
+    g.addColorStop(0, 'rgba(246,231,168,0.45)');
+    g.addColorStop(1, 'rgba(246,231,168,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(c.x - 46 * s, c.y - 46 * s, 92 * s, 92 * s);
+  }
+}
+
+function drawRock(ctx, view, x, y, seed = 7, scaleMul = 1) {
+  const s = view.scale * scaleMul;
+  const rng = makeRng(seed * 131 + Math.round(x * 10) + Math.round(y * 17));
+  const c = project(view, x + 0.5, y + 0.5, 0);
+  ctx.strokeStyle = 'rgba(210,228,224,0.4)';
+  ctx.lineWidth = 1.6 * s;
+  ctx.beginPath();
+  ctx.ellipse(c.x, c.y + 5 * s, 24 * s, 7.5 * s, 0, 0, 6.283);
+  ctx.stroke();
+  const pts = [];
+  const n = 7;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI - Math.PI;
+    pts.push({
+      x: c.x + Math.cos(a) * rng.range(13, 22) * s,
+      y: c.y + Math.sin(a) * rng.range(9, 20) * s + 4 * s,
+    });
+  }
+  poly(ctx, pts, '#3C4A52');
+  poly(ctx, [pts[1], pts[2], pts[3], { x: c.x, y: c.y + 5 * s }], '#55666F');
+  poly(ctx, [pts[3], pts[4], pts[5], { x: c.x, y: c.y + 5 * s }], '#2E3B44');
+}
+
+function drawExitGate(ctx, state, view, x, y, t) {
+  const s = view.scale;
+  const { glow } = cellLight(state, x, y);
+  const c = project(view, x + 0.5, y + 0.5, 11);
+  // A pillar of vermilion-tinged light: the exit is worth finding, and
+  // findable, from anywhere in the harbour.
+  const pillar = ctx.createLinearGradient(0, c.y - 150 * s, 0, c.y);
+  pillar.addColorStop(0, 'rgba(226,84,60,0)');
+  pillar.addColorStop(0.75, `rgba(246,205,140,${0.10 + glow * 0.12})`);
+  pillar.addColorStop(1, `rgba(246,231,168,${0.20 + glow * 0.18})`);
+  ctx.fillStyle = pillar;
+  ctx.fillRect(c.x - 13 * s, c.y - 150 * s, 26 * s, 150 * s);
+  const halo = ctx.createRadialGradient(c.x, c.y - 34 * s, 2, c.x, c.y - 34 * s, 58 * s);
+  halo.addColorStop(0, `rgba(246,205,140,${0.32 + glow * 0.25})`);
+  halo.addColorStop(1, 'rgba(246,205,140,0)');
+  ctx.fillStyle = halo;
+  ctx.fillRect(c.x - 58 * s, c.y - 92 * s, 116 * s, 116 * s);
+  // Twin vermilion pillars, double lintel, hanging lanterns, EXIT plaque.
+  for (const side of [-1, 1]) {
+    const px = c.x + side * 19 * s;
+    ctx.fillStyle = PAL.vermilionDark;
+    ctx.fillRect(px - 3.4 * s, c.y - 52 * s, 6.8 * s, 52 * s);
+    ctx.fillStyle = PAL.vermilion;
+    ctx.fillRect(px - 3.4 * s, c.y - 52 * s, 3.2 * s, 52 * s);
+    const lampY = c.y - 40 * s + Math.sin(t * 1.8 + side) * 1.6 * s;
+    ctx.strokeStyle = 'rgba(40,30,20,0.8)';
+    ctx.lineWidth = 1.2 * s;
+    ctx.beginPath(); ctx.moveTo(px, c.y - 47 * s); ctx.lineTo(px, lampY - 5 * s); ctx.stroke();
+    ctx.fillStyle = PAL.lamp;
+    ctx.beginPath();
+    ctx.ellipse(px, lampY, 4.6 * s, 5.6 * s, 0, 0, 6.283);
+    ctx.fill();
+    ctx.strokeStyle = PAL.vermilionDark;
+    ctx.stroke();
+  }
+  ctx.fillStyle = PAL.vermilion;
+  ctx.fillRect(c.x - 30 * s, c.y - 58 * s, 60 * s, 6.5 * s);
+  ctx.fillStyle = PAL.vermilionDark;
+  ctx.fillRect(c.x - 30 * s, c.y - 53.5 * s, 60 * s, 2 * s);
+  ctx.fillRect(c.x - 24 * s, c.y - 47 * s, 48 * s, 4.5 * s);
+  // Plaque.
+  ctx.fillStyle = '#1C2E3E';
+  ctx.fillRect(c.x - 17 * s, c.y - 44 * s, 34 * s, 13 * s);
+  ctx.strokeStyle = PAL.lampDeep;
+  ctx.lineWidth = 1.2 * s;
+  ctx.strokeRect(c.x - 17 * s, c.y - 44 * s, 34 * s, 13 * s);
+  ctx.fillStyle = PAL.lamp;
+  ctx.font = `700 ${10.5 * s}px Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('EXIT', c.x, c.y - 37.2 * s);
+  // Vermilion banner snapping in the harbour wind.
+  const wave = Math.sin(t * 3.1) * 3 * s;
+  poly(ctx, [
+    { x: c.x + 24 * s, y: c.y - 47 * s },
+    { x: c.x + 42 * s, y: c.y - 43 * s + wave },
+    { x: c.x + 24 * s, y: c.y - 38 * s },
+  ], PAL.vermilion);
+}
+
+function drawCheckpoint(ctx, state, view, x, y, t) {
+  const s = view.scale;
+  const c = project(view, x + 0.5, y + 0.5, 11);
+  ctx.strokeStyle = '#2C3A42';
+  ctx.lineWidth = 3.4 * s;
+  ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(c.x, c.y - 34 * s); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(c.x, c.y - 34 * s); ctx.quadraticCurveTo(c.x + 10 * s, c.y - 38 * s, c.x + 13 * s, c.y - 31 * s); ctx.stroke();
+  const lampY = c.y - 25 * s;
+  const g = ctx.createRadialGradient(c.x + 13 * s, lampY, 1, c.x + 13 * s, lampY, 30 * s);
+  g.addColorStop(0, 'rgba(246,231,168,0.5)');
+  g.addColorStop(1, 'rgba(246,231,168,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(c.x - 17 * s, lampY - 30 * s, 60 * s, 60 * s);
+  ctx.fillStyle = '#22364A';
+  ctx.fillRect(c.x + 8 * s, lampY - 7 * s, 10 * s, 13 * s);
+  ctx.fillStyle = PAL.lamp;
+  ctx.fillRect(c.x + 10 * s, lampY - 4.5 * s, 6 * s, 8 * s);
+}
+
+function drawOilFlask(ctx, view, x, y, t, glow) {
+  const s = view.scale;
+  const bob = Math.sin(t * 2.3 + x * 2 + y) * 2 * s;
+  const c = project(view, x + 0.5, y + 0.5, 12);
+  c.y += bob;
+  const g = ctx.createRadialGradient(c.x, c.y, 1, c.x, c.y, 24 * s);
+  g.addColorStop(0, `rgba(232,185,92,${0.4 + glow * 0.3})`);
+  g.addColorStop(1, 'rgba(232,185,92,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(c.x - 24 * s, c.y - 24 * s, 48 * s, 48 * s);
+  // Amber glass flask with a cork and a bright meniscus.
+  ctx.fillStyle = 'rgba(196,124,44,0.95)';
+  ctx.beginPath();
+  ctx.ellipse(c.x, c.y + 3 * s, 6.4 * s, 7.6 * s, 0, 0, 6.283);
+  ctx.fill();
+  ctx.fillRect(c.x - 2.4 * s, c.y - 9 * s, 4.8 * s, 6 * s);
+  ctx.fillStyle = '#C8A878';
+  ctx.fillRect(c.x - 2.8 * s, c.y - 12 * s, 5.6 * s, 3.6 * s);
+  ctx.fillStyle = 'rgba(255,240,200,0.85)';
+  ctx.beginPath();
+  ctx.ellipse(c.x - 2.2 * s, c.y, 1.8 * s, 4.4 * s, 0.3, 0, 6.283);
+  ctx.fill();
+}
+
+function drawKeeper(ctx, state, view, t) {
+  const s = view.scale;
+  const k = state.keeper;
+  const moving = state.moveAnim > 0;
+  const bob = moving ? Math.abs(Math.sin(t * 13)) * 2.6 * s : Math.sin(t * 1.8) * 0.8 * s;
+  const lift = state.keeperOnBridge ? 8 : 11;
+  const c = project(view, k.rx + 0.5, k.ry + 0.5, lift);
+  // Ground shadow and lantern pool.
+  ctx.fillStyle = 'rgba(4,14,24,0.4)';
+  ctx.beginPath();
+  ctx.ellipse(c.x, c.y + 2 * s, 11 * s, 4.4 * s, 0, 0, 6.283);
+  ctx.fill();
+  const pool = ctx.createRadialGradient(c.x, c.y - 8 * s, 2, c.x, c.y - 8 * s, 52 * s);
+  pool.addColorStop(0, 'rgba(246,231,168,0.34)');
+  pool.addColorStop(1, 'rgba(246,231,168,0)');
+  ctx.fillStyle = pool;
+  ctx.fillRect(c.x - 52 * s, c.y - 60 * s, 104 * s, 104 * s);
+  const squash = 1 + (state.keeperSquash || 0);
+  const bodyY = c.y - bob;
+  const face = k.face || 1;
+  // Cloak: a tapered bell with a vermilion scarf streaming behind.
+  const scarfWave = Math.sin(t * 4.2) * 3 * s;
+  poly(ctx, [
+    { x: c.x - 2 * s * face, y: bodyY - 24 * s },
+    { x: c.x - 17 * s * face, y: bodyY - 19 * s + scarfWave },
+    { x: c.x - 13 * s * face, y: bodyY - 14 * s + scarfWave },
+    { x: c.x - 1 * s * face, y: bodyY - 19 * s },
+  ], PAL.vermilion);
+  ctx.beginPath();
+  ctx.moveTo(c.x - 9.5 * s, bodyY);
+  ctx.quadraticCurveTo(c.x - 8 * s, bodyY - 20 * s * squash, c.x, bodyY - 25 * s * squash);
+  ctx.quadraticCurveTo(c.x + 8 * s, bodyY - 20 * s * squash, c.x + 9.5 * s, bodyY);
+  ctx.quadraticCurveTo(c.x, bodyY + 3.4 * s, c.x - 9.5 * s, bodyY);
+  ctx.closePath();
+  ctx.fillStyle = '#27455C';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(127,167,166,0.5)';
+  ctx.lineWidth = 1.3 * s;
+  ctx.stroke();
+  // Hood and face in lantern light.
+  const headY = bodyY - 27 * s * squash;
+  ctx.fillStyle = '#1E3648';
+  ctx.beginPath(); ctx.arc(c.x, headY, 7.6 * s, 0, 6.283); ctx.fill();
+  ctx.fillStyle = '#E8C39A';
+  ctx.beginPath(); ctx.arc(c.x + 1.6 * s * face, headY + 1.2 * s, 4.6 * s, 0, 6.283); ctx.fill();
+  ctx.fillStyle = '#22364A';
+  ctx.beginPath(); ctx.arc(c.x + 3.4 * s * face, headY + 0.6 * s, 1.05 * s, 0, 6.283); ctx.fill();
+  // The hand lantern, swinging as he walks.
+  const swing = moving ? Math.sin(t * 13) * 3.4 * s : Math.sin(t * 1.8) * 1.4 * s;
+  const lx = c.x + 12.5 * s * face + swing * 0.4;
+  const ly = bodyY - 13 * s + Math.abs(swing) * 0.4;
+  ctx.strokeStyle = 'rgba(40,30,20,0.9)';
+  ctx.lineWidth = 1.6 * s;
+  ctx.beginPath();
+  ctx.moveTo(c.x + 6 * s * face, bodyY - 18 * s);
+  ctx.lineTo(lx, ly - 7 * s);
+  ctx.stroke();
+  const lg = ctx.createRadialGradient(lx, ly, 1, lx, ly, 26 * s);
+  lg.addColorStop(0, 'rgba(246,231,168,0.65)');
+  lg.addColorStop(1, 'rgba(246,231,168,0)');
+  ctx.fillStyle = lg;
+  ctx.fillRect(lx - 26 * s, ly - 26 * s, 52 * s, 52 * s);
+  ctx.fillStyle = '#22364A';
+  ctx.fillRect(lx - 4.4 * s, ly - 6 * s, 8.8 * s, 11 * s);
+  ctx.fillStyle = PAL.lamp;
+  ctx.fillRect(lx - 2.8 * s, ly - 4 * s, 5.6 * s, 7 * s);
+}
+
+function drawBuoy(ctx, view, buoy, t) {
+  const s = view.scale;
+  const bob = Math.sin(t * 1.4 + buoy.phase) * 2.4 * s;
+  const c = project(view, buoy.x, buoy.y, 0);
+  c.y += bob;
+  ctx.strokeStyle = 'rgba(210,228,224,0.35)';
+  ctx.lineWidth = 1.4 * s;
+  ctx.beginPath(); ctx.ellipse(c.x, c.y + 5 * s, 13 * s, 4 * s, 0, 0, 6.283); ctx.stroke();
+  poly(ctx, [
+    { x: c.x - 7 * s, y: c.y + 4 * s }, { x: c.x + 7 * s, y: c.y + 4 * s },
+    { x: c.x + 3.4 * s, y: c.y - 9 * s }, { x: c.x - 3.4 * s, y: c.y - 9 * s },
+  ], buoy.red ? PAL.vermilion : '#3E7A6E');
+  ctx.fillStyle = '#E8E0CC';
+  ctx.fillRect(c.x - 5.4 * s, c.y - 3 * s, 10.8 * s, 3 * s);
+  const blink = (Math.sin(t * 2.1 + buoy.phase * 3) > 0.72) ? 1 : 0.15;
+  ctx.fillStyle = `rgba(246,231,168,${blink})`;
+  ctx.beginPath(); ctx.arc(c.x, c.y - 12 * s, 2.6 * s, 0, 6.283); ctx.fill();
+}
+
+// The volumetric beam: additive cones along every traced segment, with
+// rolling fog noise inside and a lens flare at the source. Segments come
+// from the same trace that decides which bridges hold, so the picture and
+// the rules never disagree.
+function drawBeam(ctx, state, view, t) {
+  const s = view.scale;
+  const lens = lighthouseLens(state, view);
+  ctx.save();
+  ctx.globalCompositeOperation = 'lighter';
+  for (const seg of state.beamSegments) {
+    const a = project(view, seg.x1, seg.y1, 0);
+    const b = project(view, seg.x2, seg.y2, 0);
+    // The beam leaves the lens high and settles onto the water.
+    const startZ = seg.fromLens ? lens.y : a.y - 34 * s;
+    const start = { x: seg.fromLens ? lens.x : a.x, y: startZ };
+    const end = { x: b.x, y: b.y - 6 * s };
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const len = Math.hypot(dx, dy) || 1;
+    const nx = -dy / len;
+    const ny = dx / len;
+    const w0 = 7 * s;
+    const w1 = (26 + seg.energy * 30) * s;
+    const vis = seg.fromLens ? seg.energy : Math.min(1, seg.energy * 1.9);
+    const grad = ctx.createLinearGradient(start.x, start.y, end.x, end.y);
+    grad.addColorStop(0, `rgba(246,231,168,${0.34 * vis + 0.10})`);
+    grad.addColorStop(0.55, `rgba(246,219,150,${0.16 * vis + 0.04})`);
+    grad.addColorStop(1, 'rgba(246,219,150,0)');
+    poly(ctx, [
+      { x: start.x + nx * w0, y: start.y + ny * w0 },
+      { x: end.x + nx * w1, y: end.y + ny * w1 },
+      { x: end.x - nx * w1, y: end.y - ny * w1 },
+      { x: start.x - nx * w0, y: start.y - ny * w0 },
+    ], grad);
+    // Bright core.
+    const core = ctx.createLinearGradient(start.x, start.y, end.x, end.y);
+    core.addColorStop(0, `rgba(255,248,214,${0.4 * vis + 0.12})`);
+    core.addColorStop(1, 'rgba(255,248,214,0)');
+    ctx.strokeStyle = core;
+    ctx.lineWidth = 5.5 * s;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(end.x, end.y); ctx.stroke();
+    // Dust and fog motes drifting inside the light.
+    ctx.fillStyle = 'rgba(255,244,196,0.5)';
+    const motes = 16;
+    for (let i = 0; i < motes; i++) {
+      const f = ((i * 0.618 + t * 0.045) % 1);
+      const spread = (Math.sin(i * 12.9898) * 0.5) * w1 * f;
+      const mx = lerp(start.x, end.x, f) + nx * spread;
+      const my = lerp(start.y, end.y, f) + ny * spread + Math.sin(t * 1.7 + i * 2.3) * 2 * s;
+      ctx.globalAlpha = 0.35 * (1 - f) * seg.energy + 0.05;
+      ctx.beginPath(); ctx.arc(mx, my, (1 + f * 1.8) * s, 0, 6.283); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+  // Lens flare: a horizontal streak and a soft ring at the lamp.
+  const streak = ctx.createLinearGradient(lens.x - 90 * s, lens.y, lens.x + 90 * s, lens.y);
+  streak.addColorStop(0, 'rgba(246,231,168,0)');
+  streak.addColorStop(0.5, 'rgba(255,248,214,0.55)');
+  streak.addColorStop(1, 'rgba(246,231,168,0)');
+  ctx.fillStyle = streak;
+  ctx.fillRect(lens.x - 90 * s, lens.y - 1.6 * s, 180 * s, 3.2 * s);
+  ctx.strokeStyle = 'rgba(246,231,168,0.35)';
+  ctx.lineWidth = 1.6 * s;
+  ctx.beginPath(); ctx.arc(lens.x, lens.y, 21 * s, 0, 6.283); ctx.stroke();
+  ctx.restore();
+}
+
+// Drifting fog banks (levels with drift) plus ambient harbour mist.
+function drawDriftFog(ctx, state, view, t) {
+  const s = view.scale;
+  for (const blob of state.fogBlobs) {
+    const p = project(view, blob.x, blob.y, 14);
+    const r = blob.r * view.tw * 0.62;
+    const g = ctx.createRadialGradient(p.x, p.y, 4, p.x, p.y, r);
+    g.addColorStop(0, 'rgba(186,208,206,0.42)');
+    g.addColorStop(0.65, 'rgba(160,188,188,0.22)');
+    g.addColorStop(1, 'rgba(160,188,188,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, r, r * 0.44, 0, 0, 6.283);
+    ctx.fill();
+  }
+  // Slow mist sheets crossing the whole harbour.
+  for (let i = 0; i < 3; i++) {
+    const speed = 9 + i * 5;
+    const mx = ((t * speed + i * 430) % (view.w + 520)) - 260;
+    const my = view.h * (0.34 + i * 0.19) + Math.sin(t * 0.22 + i * 2) * 14 * s;
+    const g = ctx.createRadialGradient(mx, my, 10, mx, my, 300 * s);
+    g.addColorStop(0, `rgba(150,180,182,${0.10 - i * 0.02})`);
+    g.addColorStop(1, 'rgba(150,180,182,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(mx, my, 300 * s, 52 * s, 0, 0, 6.283);
+    ctx.fill();
+  }
+}
+
+// Full world render: sky and sea, tiles back-to-front, entities sorted by
+// depth, then the beam and fog over everything.
+export function drawWorld(ctx, state, view, t) {
+  const level = state.level;
+  drawSkyAndSea(ctx, state, view, t);
+
+  for (let sum = 0; sum <= level.w + level.h - 2; sum++) {
+    for (let x = 0; x < level.w; x++) {
+      const y = sum - x;
+      if (y < 0 || y >= level.h) continue;
+      drawTile(ctx, state, view, x, y, t);
+    }
+  }
+
+  const entities = [];
+  for (const boat of state.decor.boats) {
+    entities.push({ depth: boat.x + boat.y, draw: () => drawSailBoat(ctx, state, view, boat.x - 0.5, boat.y - 0.5, t, boat) });
+  }
+  for (const rock of state.decor.rocks) {
+    entities.push({ depth: rock.x + rock.y, draw: () => drawRock(ctx, view, rock.x - 0.5, rock.y - 0.5, rock.seed, rock.s) });
+  }
+  for (const buoy of state.decor.buoys) {
+    entities.push({ depth: buoy.x + buoy.y, draw: () => drawBuoy(ctx, view, buoy, t) });
+  }
+  for (let y = 0; y < level.h; y++) {
+    for (let x = 0; x < level.w; x++) {
+      const ch = cellAt(level, x, y);
+      const key = y * level.w + x;
+      const depth = x + y + 0.5;
+      if (ch === 'H') entities.push({ depth, draw: () => drawHouse(ctx, state, view, x, y, t) });
+      else if (ch === 'L') entities.push({ depth, draw: () => drawLighthouse(ctx, state, view, x, y, t) });
+      else if (ch === 'S') entities.push({ depth, draw: () => drawSailBoat(ctx, state, view, x, y, t) });
+      else if (ch === 'M') entities.push({ depth, draw: () => drawMirror(ctx, state, view, x, y, '/', t) });
+      else if (ch === 'N') entities.push({ depth, draw: () => drawMirror(ctx, state, view, x, y, '\\', t) });
+      else if (ch === 'P') entities.push({ depth, draw: () => drawPrism(ctx, state, view, x, y, t) });
+      else if (ch === 'R') entities.push({ depth, draw: () => drawRock(ctx, view, x, y, x * 31 + y * 7, 0.95) });
+      else if (ch === 'X') entities.push({ depth, draw: () => drawExitGate(ctx, state, view, x, y, t) });
+      else if (ch === 'C') entities.push({ depth, draw: () => drawCheckpoint(ctx, state, view, x, y, t) });
+      if ((ch === 'o' || ch === '*') && !state.oilsTaken.has(key)) {
+        const { glow } = cellLight(state, x, y);
+        entities.push({ depth: depth + 0.1, draw: () => drawOilFlask(ctx, view, x, y, t, glow) });
+      }
+    }
+  }
+  entities.push({
+    depth: state.keeper.rx + state.keeper.ry + 0.6,
+    draw: () => drawKeeper(ctx, state, view, t),
+  });
+  entities.sort((a, b) => a.depth - b.depth);
+  for (const e of entities) e.draw();
+
+  drawBeam(ctx, state, view, t);
+  drawDriftFog(ctx, state, view, t);
+}
