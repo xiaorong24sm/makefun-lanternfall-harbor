@@ -1,0 +1,65 @@
+# Lanternfall Harbor — 雾港灯塔 · 光桥守夜人
+
+[![make.fun bounty](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
+[![rank](https://make.fun/badge/best-maze-game-20261212-1200/xiaorong24sm/makefun-lanternfall-harbor/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
+[![reward](https://make.fun/badge/best-maze-game-20261212-1200/xiaorong24sm/makefun-lanternfall-harbor/reward.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
+
+**A maze where the road is light.** You are the night keeper of a fog-bound
+harbour. The fog-water only holds your weight while the lighthouse beam is
+on it: turn the beam to crystallise a bridge, walk it before the afterglow
+dies, and reach the vermilion exit gate.
+
+Entered in the make.fun bounty
+[Make the best maze game](https://make.fun/bounty/best-maze-game-20261212-1200).
+
+## How to play
+
+- **Aim the beam** — mouse, or `Q` / `E`. The lens is heavy: it swings with
+  inertia, so lead your turns.
+- **Walk** — `WASD`, arrow keys, or click a neighbouring cell.
+- **Undo** `U` · **Restart** `R` · **Pause** `Esc` · **Mute** `M`.
+- Bridges keep a fading **afterglow** for a few seconds after the beam
+  leaves. If the road melts under you, you splash back to the last lamp
+  with a +5s penalty.
+- **Oil flasks** lengthen the afterglow. **Mirrors** fold the beam around
+  corners, a **prism** forks it in two, **sails and rooftops** cut it with
+  shadow, **fog banks** drink it and shorten its reach, and **tide gates**
+  only stand open while light itself holds them.
+- Every run is **timed and counted** (time, steps, oil), charted on a
+  **harbour map that fills as you explore**, and rated 1–3 lamps:
+  finish, gather every flask, beat par.
+
+## The twelve nights
+
+First Light → Residual Glow → The Mirror Quay → Sail Shadow → Fog Bank →
+Double Reflection → Prism Split → Tidegate Toll → Drifting Fog →
+Rooftop Crossing → Storm Night → Dawn Watch. Each night teaches one new
+way the light can betray or save you, then the last combines them all at
+dawn.
+
+## Running it
+
+The game is a static site with no build step and no network requests:
+serve `game/` with any static file server and open `index.html` in a
+desktop browser, or just open the file. Everything — isometric harbour,
+lighthouse, boats, beam, rain, harbour audio — is procedural Canvas 2D and
+WebAudio in `game/src/`, split by job:
+
+| File | Job |
+| --- | --- |
+| `game/src/main.js` | state, input, beam inertia, residual, scoring |
+| `game/src/levels.js` | the twelve hand-built nights and their validation |
+| `game/src/beam.js` | cone ray-marching: mirrors, prism, shadow, fog |
+| `game/src/render-world.js` | isometric diorama: lighthouse, houses, boats |
+| `game/src/hud.js` | keeper's log, harbour chart, title/pause/rating |
+| `game/src/render-fx.js` | particles, beam-lit rain, grain and vignette |
+| `game/src/audio.js` | synthesised waves, foghorn, chimes, exit bell |
+| `game/src/prng.js` | seeded randomness and easing |
+
+`node main.ts` (Node ≥ 22.18) hands the entry in: it copies `game/` and
+`screenshots/` to `/output` (or `$MAKEFUN_OUTPUT_DIR`) and writes
+`dossier.json` via `vendor/makefun-game.ts`.
+
+## Licence
+
+MIT — see [LICENSE](LICENSE).
