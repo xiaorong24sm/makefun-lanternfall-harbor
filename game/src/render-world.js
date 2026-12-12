@@ -34,18 +34,19 @@ export const PAL = {
   paper: '#EFE6CF',
 };
 
-// Fit the 14x9 board into the canvas with room for the HUD corners and
-// the lighthouse tower above the back row.
+// Fit the 20x13 board into the canvas so the harbour itself fills the
+// frame: about 90% of the width and 76% of the height at 1280x720, with
+// the HUD corners over open water and the lighthouse clear of the top.
 export function makeView(w, h, level) {
   const scale = Math.min(w / 1180, h / 660);
-  const tw = 76 * scale;
+  const sum = level.w + level.h;
+  const tw = Math.min((w * 0.90 * 2) / sum, (h * 0.76 * 4) / sum);
   const th = tw / 2;
-  const boardW = (level.w + level.h) * tw / 2;
-  const boardH = (level.w + level.h) * th / 2;
+  const boardH = sum * th / 2;
   return {
     w, h, scale, tw, th,
-    ox: w / 2 - ((level.w - level.h) * tw / 4) - boardW * 0.0,
-    oy: h / 2 - boardH / 2 + 46 * scale,
+    ox: w / 2 - ((level.w - level.h) * tw / 4),
+    oy: h / 2 - boardH / 2 + 44 * scale,
   };
 }
 
@@ -301,6 +302,19 @@ function drawTile(ctx, state, view, x, y, t) {
       ctx.ellipse(c.x, c.y + view.th * 0.75, view.tw * 0.34, view.th * 0.3, 0, 0, 6.283);
       ctx.fill();
     }
+    // Landing pulse: the bridge cell flares where the keeper's feet
+    // touched down, then settles back into the afterglow.
+    const pulse = state.landPulse;
+    if (pulse && pulse.x === x && pulse.y === y) {
+      const pf = clamp(1 - pulse.age / 0.5, 0, 1);
+      const lift = 3 + Math.max(glow, 0.35) * 5;
+      diamond(ctx, view, x, y, lift, 6 * s);
+      ctx.fillStyle = `rgba(255,244,196,${0.5 * pf * pf})`;
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255,250,220,${0.9 * pf})`;
+      ctx.lineWidth = 2.4 * s;
+      ctx.stroke();
+    }
     if (ch === 'F') drawFogBank(ctx, view, x, y, t, glow);
     if (ch === 'G') drawTideGate(ctx, state, view, x, y, lit, t);
     return;
@@ -537,13 +551,13 @@ function drawHouse(ctx, state, view, x, y, t) {
 
 export function lighthouseLens(state, view) {
   const lh = state.level.lighthouse;
-  return project(view, lh.x + 0.5, lh.y + 0.5, 132);
+  return project(view, lh.x + 0.5, lh.y + 0.5, 118);
 }
 
 function drawLighthouse(ctx, state, view, x, y, t) {
   const s = view.scale;
   const c = project(view, x + 0.5, y + 0.5, 11);
-  const towerH = 104 * s;
+  const towerH = 90 * s;
   const baseW = 21 * s;
   const topW = 13 * s;
   // Tapered tower with vermilion and cream bands, shaded on the east side.
@@ -896,12 +910,20 @@ function drawOilFlask(ctx, view, x, y, t, glow) {
 function drawKeeper(ctx, state, view, t) {
   const s = view.scale;
   const k = state.keeper;
-  const moving = state.moveAnim > 0;
-  const bob = moving ? Math.abs(Math.sin(t * 13)) * 2.6 * s : Math.sin(t * 1.8) * 0.8 * s;
+  const anim = state.keeperAnim
+    || { gait: 0, stride: 0, bob: 0, sway: 0, lean: 0, speed: 0, moving: false, dirX: 1, dirY: 0 };
   const lift = state.keeperOnBridge ? 8 : 11;
-  const c = project(view, k.rx + 0.5, k.ry + 0.5, lift);
-  // Ground shadow and lantern pool.
-  ctx.fillStyle = 'rgba(4,14,24,0.4)';
+  // Bump nudge: lean a fraction of a cell into a refused step.
+  let bumpX = 0;
+  let bumpY = 0;
+  if (state.bumpAnim) {
+    const bp = Math.sin(Math.PI * Math.min(state.bumpAnim.age / 0.2, 1)) * 0.07;
+    bumpX = state.bumpAnim.dx * bp;
+    bumpY = state.bumpAnim.dy * bp;
+  }
+  const c = project(view, k.rx + 0.5 + bumpX, k.ry + 0.5 + bumpY, lift);
+  // Ground shadow: he walks on the deck, so it stays put and steady.
+  ctx.fillStyle = 'rgba(4,14,24,0.42)';
   ctx.beginPath();
   ctx.ellipse(c.x, c.y + 2 * s, 11 * s, 4.4 * s, 0, 0, 6.283);
   ctx.fill();
@@ -910,22 +932,88 @@ function drawKeeper(ctx, state, view, t) {
   pool.addColorStop(1, 'rgba(246,231,168,0)');
   ctx.fillStyle = pool;
   ctx.fillRect(c.x - 52 * s, c.y - 60 * s, 104 * s, 104 * s);
-  const squash = 1 + (state.keeperSquash || 0);
-  const bodyY = c.y - bob;
-  const face = k.face || 1;
-  // Cloak: a tapered bell with a vermilion scarf streaming behind.
-  const scarfWave = Math.sin(t * 4.2) * 3 * s;
+  // Walking pose: gait phase locked to distance, stride envelope for
+  // starting and stopping. Body bobs twice a cell and sways over the
+  // stance foot; at rest it just breathes.
+  const gait = anim.gait || 0;
+  const stride = clamp(anim.stride || 0, 0, 1);
+  const breathe = anim.moving ? 0 : Math.sin(t * 1.8) * 0.8 * s;
+  // Screen direction of the walk, for feet, sway and arm swing.
+  const dirX = anim.dirX ?? 1;
+  const dirY = anim.dirY ?? 0;
+  let vx = (dirX - dirY) * view.tw / 2;
+  let vy = (dirX + dirY) * view.th / 2;
+  const vlen = Math.hypot(vx, vy) || 1;
+  vx /= vlen; vy /= vlen;
+  const swayPx = (anim.sway || 0) * 1.6 * s * stride;
+  const bodyX = c.x - vy * swayPx;
+  const bodyY = c.y - (anim.bob || 0) * 1.7 * s * stride - breathe + vx * swayPx * 0.4;
+  // Facing blends through the front on a turn instead of mirror-flipping.
+  const face = clamp(k.faceBlend ?? k.face ?? 1, -1, 1);
+  // One boot: planted flat in stance, lifted and toe-down in swing.
+  // Feet sit on the ground line (c), never bobbing with the body.
+  const stridePx = vlen * 0.24 * stride;
+  const footPose = (phase, side) => {
+    const along = Math.sin(gait + phase) * stridePx;
+    const liftPx = Math.max(0, Math.cos(gait + phase)) * 4 * s * stride;
+    return {
+      x: c.x + vx * along - vy * side * 4.2 * s,
+      y: c.y + vy * along + vx * side * 4.2 * s - liftPx,
+      lift: liftPx,
+      side,
+    };
+  };
+  const feet = [footPose(0, 1), footPose(Math.PI, -1)];
+  const drawLeg = (foot) => {
+    // Trouser leg from under the cloak hem to the boot.
+    ctx.strokeStyle = '#1B2E3E';
+    ctx.lineWidth = 4 * s;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(bodyX + foot.side * 2.6 * s, bodyY - 7 * s);
+    ctx.lineTo(foot.x, foot.y - 1.6 * s);
+    ctx.stroke();
+    // Boot: dark leather, toe pointing along the walk.
+    ctx.save();
+    ctx.translate(foot.x, foot.y);
+    ctx.rotate(Math.atan2(vy, vx) + (foot.lift > 0.4 * s ? 0.35 : 0));
+    ctx.fillStyle = '#2E2015';
+    ctx.beginPath();
+    ctx.ellipse(1.4 * s, 0, 5.4 * s, 2.5 * s, 0, 0, 6.283);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(232,195,154,0.55)';
+    ctx.beginPath();
+    ctx.ellipse(3 * s, -0.8 * s, 2.6 * s, 1 * s, 0, 0, 6.283);
+    ctx.fill();
+    ctx.restore();
+  };
+  // Both legs draw over the cloak hem (far first) so neither boot
+  // ever disappears behind the cloak mid-stride.
+  const farFirst = feet[0].y <= feet[1].y ? feet : [feet[1], feet[0]];
+  // A whisper of squash for bumps and oil; walking adds none.
+  const squashAmt = clamp((state.keeperSquash || 0)
+    + (anim.moving ? 0 : Math.sin(t * 1.8) * 0.01), -0.08, 0.08);
+  ctx.save();
+  ctx.translate(bodyX, bodyY);
+  ctx.rotate(anim.lean || 0);
+  ctx.scale(1 - 0.55 * squashAmt, 1 + squashAmt);
+  ctx.translate(-bodyX, -bodyY);
+  // Cloak: a tapered bell ending above the boots so the legs show,
+  // with a vermilion scarf trailing gently behind.
+  const speedF = clamp((anim.speed || 0) / 5, 0, 1);
+  const scarfWave = Math.sin(t * 3.4) * 2 * s + (anim.bob || 0) * 1.2 * s * stride;
+  const scarfLen = (15 + speedF * 4) * s;
   poly(ctx, [
-    { x: c.x - 2 * s * face, y: bodyY - 24 * s },
-    { x: c.x - 17 * s * face, y: bodyY - 19 * s + scarfWave },
-    { x: c.x - 13 * s * face, y: bodyY - 14 * s + scarfWave },
-    { x: c.x - 1 * s * face, y: bodyY - 19 * s },
+    { x: bodyX - 2 * s * face, y: bodyY - 24 * s },
+    { x: bodyX - scarfLen * face, y: bodyY - 19 * s + scarfWave - speedF * 2 * s },
+    { x: bodyX - (scarfLen - 4 * s) * face, y: bodyY - 14 * s + scarfWave },
+    { x: bodyX - 1 * s * face, y: bodyY - 19 * s },
   ], PAL.vermilion);
   ctx.beginPath();
-  ctx.moveTo(c.x - 9.5 * s, bodyY);
-  ctx.quadraticCurveTo(c.x - 8 * s, bodyY - 20 * s * squash, c.x, bodyY - 25 * s * squash);
-  ctx.quadraticCurveTo(c.x + 8 * s, bodyY - 20 * s * squash, c.x + 9.5 * s, bodyY);
-  ctx.quadraticCurveTo(c.x, bodyY + 3.4 * s, c.x - 9.5 * s, bodyY);
+  ctx.moveTo(bodyX - 8.8 * s, bodyY - 5 * s);
+  ctx.quadraticCurveTo(bodyX - 8 * s, bodyY - 20 * s, bodyX, bodyY - 25 * s);
+  ctx.quadraticCurveTo(bodyX + 8 * s, bodyY - 20 * s, bodyX + 8.8 * s, bodyY - 5 * s);
+  ctx.quadraticCurveTo(bodyX, bodyY - 2 * s, bodyX - 8.8 * s, bodyY - 5 * s);
   ctx.closePath();
   ctx.fillStyle = '#27455C';
   ctx.fill();
@@ -933,32 +1021,45 @@ function drawKeeper(ctx, state, view, t) {
   ctx.lineWidth = 1.3 * s;
   ctx.stroke();
   // Hood and face in lantern light.
-  const headY = bodyY - 27 * s * squash;
+  const headY = bodyY - 27 * s;
   ctx.fillStyle = '#1E3648';
-  ctx.beginPath(); ctx.arc(c.x, headY, 7.6 * s, 0, 6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(bodyX, headY, 7.6 * s, 0, 6.283); ctx.fill();
   ctx.fillStyle = '#E8C39A';
-  ctx.beginPath(); ctx.arc(c.x + 1.6 * s * face, headY + 1.2 * s, 4.6 * s, 0, 6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(bodyX + 1.6 * s * face, headY + 1.2 * s, 4.6 * s, 0, 6.283); ctx.fill();
   ctx.fillStyle = '#22364A';
-  ctx.beginPath(); ctx.arc(c.x + 3.4 * s * face, headY + 0.6 * s, 1.05 * s, 0, 6.283); ctx.fill();
-  // The hand lantern, swinging as he walks.
-  const swing = moving ? Math.sin(t * 13) * 3.4 * s : Math.sin(t * 1.8) * 1.4 * s;
-  const lx = c.x + 12.5 * s * face + swing * 0.4;
-  const ly = bodyY - 13 * s + Math.abs(swing) * 0.4;
+  ctx.beginPath(); ctx.arc(bodyX + 3.4 * s * face, headY + 0.6 * s, 1.05 * s, 0, 6.283); ctx.fill();
+  // The lantern arm swings against the stride, like a walker's arm;
+  // the lantern itself hangs from the fist on its own pendulum.
+  const armSwing = -Math.sin(gait) * 3.2 * s * stride;
+  const handX = bodyX + 7.5 * s * face + vx * armSwing;
+  const handY = bodyY - 17 * s + vy * armSwing;
+  const swing = state.lanternAngle || 0;
+  const hang = 10.5 * s;
+  const lx = handX + Math.sin(swing) * hang + 4.5 * s * face;
+  const ly = handY + Math.cos(swing) * hang;
   ctx.strokeStyle = 'rgba(40,30,20,0.9)';
   ctx.lineWidth = 1.6 * s;
   ctx.beginPath();
-  ctx.moveTo(c.x + 6 * s * face, bodyY - 18 * s);
-  ctx.lineTo(lx, ly - 7 * s);
+  ctx.moveTo(bodyX + 5 * s * face, bodyY - 19 * s);
+  ctx.lineTo(handX, handY);
+  ctx.lineTo(lx, ly - 6.5 * s);
   ctx.stroke();
   const lg = ctx.createRadialGradient(lx, ly, 1, lx, ly, 26 * s);
   lg.addColorStop(0, 'rgba(246,231,168,0.65)');
   lg.addColorStop(1, 'rgba(246,231,168,0)');
   ctx.fillStyle = lg;
   ctx.fillRect(lx - 26 * s, ly - 26 * s, 52 * s, 52 * s);
+  ctx.save();
+  ctx.translate(lx, ly - 6.5 * s);
+  ctx.rotate(swing * 0.85);
   ctx.fillStyle = '#22364A';
-  ctx.fillRect(lx - 4.4 * s, ly - 6 * s, 8.8 * s, 11 * s);
+  ctx.fillRect(-4.4 * s, 0, 8.8 * s, 11 * s);
   ctx.fillStyle = PAL.lamp;
-  ctx.fillRect(lx - 2.8 * s, ly - 4 * s, 5.6 * s, 7 * s);
+  ctx.fillRect(-2.8 * s, 2 * s, 5.6 * s, 7 * s);
+  ctx.restore();
+  ctx.restore();
+  drawLeg(farFirst[0]);
+  drawLeg(farFirst[1]);
 }
 
 function drawBuoy(ctx, view, buoy, t) {

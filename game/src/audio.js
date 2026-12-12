@@ -1,6 +1,8 @@
 // Synthesised harbour audio: no samples, no network, everything is
-// oscillators and filtered noise shaped into waves, foghorn, footsteps,
-// crystallising light-bridges, mirror chimes and the exit bell.
+// oscillators and filtered noise. Layers: surf and foghorn ambience, a
+// slow chord-pad + bass + sparse melody score that changes mood per night
+// (calm / storm / dawn) and tightens in the last 10% before par, plus
+// footsteps, crystallising bridges, mirror chimes, gates and bells.
 
 export class HarbourAudio {
   constructor() {
@@ -9,6 +11,11 @@ export class HarbourAudio {
     this.master = null;
     this.waveGain = null;
     this.hornTimer = 14;
+    this.mood = 'calm';       // calm | storm | dawn
+    this.tension = false;     // last 10% before par
+    this.barTimer = 0;        // seconds until the next chord bar
+    this.barIndex = 0;
+    this.musicGain = null;
   }
 
   // Browsers require a gesture; call from the first click or keypress.
@@ -23,7 +30,11 @@ export class HarbourAudio {
     this.master = this.ctx.createGain();
     this.master.gain.value = this.muted ? 0 : 0.8;
     this.master.connect(this.ctx.destination);
+    this.musicGain = this.ctx.createGain();
+    this.musicGain.gain.value = 0.9;
+    this.musicGain.connect(this.master);
     this.startWaves();
+    this.barTimer = 0.1;
   }
 
   setMuted(muted) {
@@ -66,7 +77,7 @@ export class HarbourAudio {
     lfo.start();
   }
 
-  tone(freq, { type = 'sine', dur = 0.3, gain = 0.12, slideTo = null, delay = 0 } = {}) {
+  tone(freq, { type = 'sine', dur = 0.3, gain = 0.12, slideTo = null, delay = 0, bus = null, attack = 0.012 } = {}) {
     if (!this.ctx) return;
     const ctx = this.ctx;
     const t0 = ctx.currentTime + delay;
@@ -76,9 +87,9 @@ export class HarbourAudio {
     osc.frequency.setValueAtTime(freq, t0);
     if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, t0 + dur);
     g.gain.setValueAtTime(0, t0);
-    g.gain.linearRampToValueAtTime(gain, t0 + 0.012);
+    g.gain.linearRampToValueAtTime(gain, t0 + attack);
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
-    osc.connect(g).connect(this.master);
+    osc.connect(g).connect(bus || this.master);
     osc.start(t0);
     osc.stop(t0 + dur + 0.05);
   }
@@ -102,11 +113,12 @@ export class HarbourAudio {
   }
 
   step(onBridge) {
+    // One soft footfall; two of these sound per cell walked.
     if (onBridge) {
-      this.tone(1180 + Math.random() * 240, { type: 'triangle', dur: 0.16, gain: 0.045 });
-      this.noiseBurst({ dur: 0.1, gain: 0.03, freq: 2400 });
+      this.tone(1180 + Math.random() * 240, { type: 'triangle', dur: 0.13, gain: 0.028 });
+      this.noiseBurst({ dur: 0.08, gain: 0.018, freq: 2400 });
     } else {
-      this.noiseBurst({ dur: 0.09, gain: 0.05, freq: 500 });
+      this.noiseBurst({ dur: 0.07, gain: 0.032, freq: 500 });
     }
   }
 
@@ -165,9 +177,109 @@ export class HarbourAudio {
     this.tone(840, { type: 'triangle', dur: 0.08, gain: 0.04 });
   }
 
-  // Ambient scheduler: a distant foghorn now and then.
+
+  gateClose() {
+    this.tone(587, { type: 'triangle', dur: 0.32, gain: 0.045 });
+    this.tone(392, { type: 'triangle', dur: 0.38, gain: 0.05, delay: 0.08 });
+    this.noiseBurst({ dur: 0.14, gain: 0.025, freq: 600 });
+  }
+
+  meltWarning() {
+    // The afterglow under the keeper is about to die: a soft double tick.
+    this.tone(1560, { type: 'sine', dur: 0.07, gain: 0.035 });
+    this.tone(1175, { type: 'sine', dur: 0.09, gain: 0.035, delay: 0.11 });
+  }
+
+  heartbeat() {
+    this.tone(62, { type: 'sine', dur: 0.16, gain: 0.16, slideTo: 48 });
+    this.tone(58, { type: 'sine', dur: 0.13, gain: 0.11, slideTo: 45, delay: 0.17 });
+  }
+
+  overPar() {
+    // One low, resigned toll: the lamp for par is gone, no more flashing.
+    this.tone(262, { type: 'triangle', dur: 0.9, gain: 0.07 });
+    this.tone(196, { type: 'triangle', dur: 1.1, gain: 0.06, delay: 0.16 });
+  }
+
+  fail() {
+    // Falling in: a descending sigh under the splash.
+    this.tone(392, { type: 'triangle', dur: 0.55, gain: 0.06, slideTo: 196 });
+    this.tone(294, { type: 'sine', dur: 0.7, gain: 0.045, slideTo: 147, delay: 0.12 });
+  }
+
+  victory(lamps = 1, finale = false) {
+    // Exit bell plus a rising jingle; more lamps, brighter and longer.
+    this.bell();
+    const scale = [523.25, 587.33, 659.25, 783.99, 880, 1046.5];
+    const notes = finale ? scale : scale.slice(0, 2 + lamps);
+    notes.forEach((f, i) => {
+      this.tone(f, { type: 'triangle', dur: 0.55, gain: 0.07, delay: 0.1 + i * 0.13 });
+      this.tone(f * 2, { type: 'sine', dur: 0.35, gain: 0.025, delay: 0.1 + i * 0.13 });
+    });
+    if (lamps >= 3 || finale) {
+      [261.63, 329.63, 392, 523.25].forEach((f) =>
+        this.tone(f, { type: 'triangle', dur: 1.8, gain: 0.04, delay: 0.85, attack: 0.05 }));
+    }
+    if (finale) {
+      // The whole watch, resolved: a slow dawn cadence over the bell.
+      [[349.23, 440, 523.25], [392, 493.88, 587.33], [261.63, 329.63, 392, 523.25]]
+        .forEach((chord, i) => chord.forEach((f) =>
+          this.tone(f, { type: 'triangle', dur: 2.4, gain: 0.038, delay: 1.5 + i * 0.9, attack: 0.08 })));
+    }
+  }
+
+  setMood(mood) { this.mood = mood; }
+  setTension(on) { this.tension = !!on; }
+
+  // One bar of the score: pad chord + bass root + sparse melody notes.
+  // Progressions (Hz): calm Dm-Bb-F-A, storm Dm-Eb-Bb-A (faster, darker),
+  // dawn F-C-Dm-Bb (major lift). Tension adds a heartbeat pulse layer.
+  playBar() {
+    if (!this.ctx) return;
+    const PROG = {
+      calm: { bar: 4.6, chords: [[146.83, 220, 293.66, 349.23], [116.54, 174.61, 233.08, 293.66],
+                                  [174.61, 261.63, 349.23, 440], [110, 164.81, 220, 277.18]] },
+      storm: { bar: 3.4, chords: [[146.83, 220, 293.66, 349.23], [155.56, 233.08, 311.13, 392],
+                                   [116.54, 174.61, 233.08, 293.66], [110, 164.81, 220, 277.18]] },
+      dawn: { bar: 4.2, chords: [[174.61, 261.63, 349.23, 440], [130.81, 196, 261.63, 329.63],
+                                  [146.83, 220, 293.66, 440], [116.54, 174.61, 233.08, 349.23]] },
+    };
+    const prog = PROG[this.mood] || PROG.calm;
+    const chord = prog.chords[this.barIndex % prog.chords.length];
+    const bus = this.musicGain;
+    // Pad: two detuned triangles per chord tone, slow attack, low gain.
+    for (const f of chord) {
+      this.tone(f, { type: 'triangle', dur: prog.bar * 1.05, gain: 0.020, bus, attack: 0.7 });
+      this.tone(f * 1.003, { type: 'sine', dur: prog.bar * 1.05, gain: 0.014, bus, attack: 0.9 });
+    }
+    // Bass root, then a fifth halfway through the bar.
+    this.tone(chord[0] / 2, { type: 'sine', dur: prog.bar * 0.55, gain: 0.075, bus, attack: 0.04 });
+    this.tone(chord[0] * 0.75, { type: 'sine', dur: prog.bar * 0.4, gain: 0.045, bus, delay: prog.bar / 2, attack: 0.04 });
+    // Sparse melody: pentatonic plucks on chord tones, never every bar.
+    const melody = [chord[2] * 2, chord[3] * 2, chord[1] * 2, chord[2] * 2.5];
+    const pattern = [0, -1, 1, -1, 2, -1, 1, 3][this.barIndex % 8];
+    if (pattern >= 0) {
+      this.tone(melody[pattern], { type: 'sine', dur: 1.4, gain: 0.032, bus, delay: prog.bar * 0.25, attack: 0.02 });
+      if (this.barIndex % 3 === 2) {
+        this.tone(melody[(pattern + 1) % melody.length], { type: 'sine', dur: 1.1, gain: 0.024, bus, delay: prog.bar * 0.62, attack: 0.02 });
+      }
+    }
+    if (this.tension) {
+      // Nervous eighth-note pulse under the pad, heartbeat at bar start.
+      this.heartbeat();
+      for (let i = 0; i < 8; i++) {
+        this.tone(chord[0] * 2, { type: 'triangle', dur: 0.09, gain: i % 2 ? 0.016 : 0.026, bus, delay: i * prog.bar / 8 });
+      }
+    }
+    this.barIndex++;
+    this.barTimer = prog.bar;
+  }
+
+  // Ambient scheduler: foghorn, surf already looping, and the score.
   update(dt) {
     if (!this.ctx || this.muted) return;
+    this.barTimer -= dt;
+    if (this.barTimer <= 0) this.playBar();
     this.hornTimer -= dt;
     if (this.hornTimer <= 0) {
       this.foghorn();

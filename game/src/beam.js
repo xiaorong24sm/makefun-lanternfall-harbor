@@ -10,7 +10,7 @@
 
 import { cellAt, BLOCKERS } from './levels.js';
 
-export const BEAM_RANGE = 19;      // cells, before fog
+export const BEAM_RANGE = 26;      // cells, before fog (20-wide harbours)
 export const BEAM_HALF_ANGLE = 0.15; // radians of cone half-width
 const RAYS = 49;
 const STEP = 0.07;                 // march step, in cells
@@ -41,7 +41,7 @@ function marchRay(level, ox, oy, angle, energy, fogBlobs, lit, segments, depth) 
     const ch = cellAt(level, cx, cy);
     // Distance falloff, then fog: banks and drifting blobs drink the beam.
     e -= STEP / BEAM_RANGE;
-    if (ch === 'F') e -= STEP * 0.1;
+    if (ch === 'F') e -= STEP * 0.07;
     for (const blob of fogBlobs) {
       const ddx = x - blob.x;
       const ddy = y - blob.y;

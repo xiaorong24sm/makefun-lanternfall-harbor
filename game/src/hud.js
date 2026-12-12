@@ -91,20 +91,14 @@ function drawLevelPlate(ctx, state, view) {
   ctx.font = `600 ${11.5 * s}px Georgia, serif`;
   ctx.fillText(`LANTERNFALL HARBOR · NIGHT ${state.level.index + 1} OF ${LEVELS.length}`, x + 16 * s, y + 24 * s);
   ctx.fillStyle = PAL.paper;
-  ctx.font = `700 ${27 * s}px Georgia, serif`;
-  ctx.fillText(state.level.name, x + 16 * s, y + 56 * s);
-  ctx.fillStyle = PAL.lampDeep;
-  ctx.font = `600 ${15 * s}px Georgia, serif`;
-  const nameW = ctx.measureText(state.level.name).width;
-  ctx.font = `700 ${27 * s}px Georgia, serif`;
-  ctx.fillText(state.level.sub, x + 24 * s + ctx.measureText(state.level.name).width, y + 56 * s);
-  void nameW;
-  ctx.fillStyle = 'rgba(214,226,224,0.85)';
+  ctx.font = `700 ${(state.level.name.length > 18 ? 23 : 27) * s}px Georgia, serif`;
+  ctx.fillText(state.level.name, x + 16 * s, y + 54 * s);
+  ctx.fillStyle = 'rgba(214,226,224,0.9)';
   ctx.font = `italic ${13.5 * s}px Georgia, serif`;
-  ctx.fillText(`Par ${formatTime(state.level.par)} · afterglow ${state.residualMax.toFixed(1)}s`, x + 16 * s, y + 78 * s);
+  ctx.fillText(`${state.level.sub} · par ${formatTime(state.level.par)} · afterglow ${state.residualMax.toFixed(1)}s`, x + 16 * s, y + 78 * s);
 }
 
-function drawKeepersLog(ctx, state, view) {
+function drawKeepersLog(ctx, state, view, t = 0) {
   const s = view.scale;
   const w = 248 * s;
   const h = 132 * s;
@@ -115,16 +109,29 @@ function drawKeepersLog(ctx, state, view) {
   ctx.fillStyle = PAL.fog;
   ctx.font = `600 ${11 * s}px Georgia, serif`;
   ctx.fillText("KEEPER'S LOG", x + 16 * s, y + 23 * s);
-  // Timer, big and unmissable: this run is timed.
-  ctx.fillStyle = PAL.paper;
-  ctx.font = `700 ${34 * s}px Georgia, serif`;
+  // Timer, big and unmissable: this run is timed. In the last 10% before
+  // par it pulses amber-red; over par it settles to a steady ember.
+  const urgent = state.urgent && state.mode === 'playing';
+  const pulse = urgent ? 0.5 + 0.5 * Math.sin(t * 9) : 0;
+  ctx.fillStyle = urgent ? (pulse > 0.5 ? '#FF9A6B' : '#E2543C')
+    : state.time > state.level.par ? '#E8A37C' : PAL.paper;
+  ctx.font = `700 ${(34 + pulse * 3) * s}px Georgia, serif`;
   ctx.fillText(formatTime(state.time), x + 16 * s, y + 60 * s);
+  if (urgent) {
+    ctx.strokeStyle = `rgba(226,84,60,${0.35 + pulse * 0.5})`;
+    ctx.lineWidth = 2.2 * s;
+    ctx.beginPath();
+    ctx.roundRect(x + 2 * s, y + 2 * s, w - 4 * s, h - 4 * s, 9 * s);
+    ctx.stroke();
+  }
   ctx.fillStyle = PAL.fog;
   ctx.font = `600 ${11 * s}px Georgia, serif`;
   ctx.fillText('TIME', x + 150 * s, y + 42 * s);
-  ctx.fillStyle = state.time <= state.level.par ? '#9FD8B4' : '#E8A37C';
+  ctx.fillStyle = state.urgent && state.mode === 'playing' ? '#FF9A6B'
+    : state.time <= state.level.par ? '#9FD8B4' : '#E8A37C';
   ctx.font = `700 ${15 * s}px Georgia, serif`;
-  ctx.fillText(state.time <= state.level.par ? 'under par' : 'over par', x + 150 * s, y + 60 * s);
+  ctx.fillText(state.urgent && state.mode === 'playing' ? 'last light!'
+    : state.time <= state.level.par ? 'under par' : 'over par', x + 150 * s, y + 60 * s);
   // Steps and oil: this run is counted, twice over.
   ctx.fillStyle = PAL.paper;
   ctx.font = `700 ${21 * s}px Georgia, serif`;
@@ -156,7 +163,7 @@ function drawKeepersLog(ctx, state, view) {
 function drawChart(ctx, state, view, t) {
   const s = view.scale;
   const level = state.level;
-  const cell = 16.5 * s;
+  const cell = Math.min(14, 196 / level.w) * s;
   const w = level.w * cell + 28 * s;
   const h = level.h * cell + 52 * s;
   const x = view.w - w - 18 * s;
@@ -334,8 +341,8 @@ function drawTitle(ctx, state, view, t) {
   ctx.font = `700 ${64 * s}px Georgia, serif`;
   ctx.fillText('Lanternfall Harbor', cx, 150 * s);
   ctx.fillStyle = PAL.lamp;
-  ctx.font = `700 ${30 * s}px Georgia, serif`;
-  ctx.fillText('雾港灯塔 · 光桥守夜人', cx, 194 * s);
+  ctx.font = `italic 700 ${27 * s}px Georgia, serif`;
+  ctx.fillText('The Night Keeper of the Fog Harbor', cx, 194 * s);
   ctx.fillStyle = 'rgba(226,236,234,0.94)';
   ctx.font = `italic ${17.5 * s}px Georgia, serif`;
   wrapText(ctx,
@@ -343,18 +350,19 @@ function drawTitle(ctx, state, view, t) {
     'lay the road, walk it before the afterglow dies — through mirrors, sail-shadow, fog and storm, ' +
     'to the vermilion gate.',
     cx, 232 * s, 780 * s, 25 * s, 3);
-  button(ctx, state, 'play', cx - 130 * s, 322 * s, 260 * s, 54 * s, 'Begin the watch', s, true);
-  // Level grid: twelve nights, lamps earned, locked nights fogged.
+  button(ctx, state, 'play', cx - 130 * s, 308 * s, 260 * s, 50 * s, 'Begin the watch', s, true);
+  // Level grid: eighteen nights, lamps earned, locked nights fogged.
   const cols = 6;
   const bw = 118 * s;
-  const bh = 62 * s;
-  const gap = 12 * s;
+  const bh = 50 * s;
+  const gap = 8 * s;
+  const rows = Math.ceil(LEVELS.length / cols);
   const gridW = cols * bw + (cols - 1) * gap;
   const gx = cx - gridW / 2;
-  const gy = 404 * s;
+  const gy = 386 * s;
   ctx.fillStyle = PAL.fog;
   ctx.font = `600 ${12 * s}px Georgia, serif`;
-  ctx.fillText('T W E L V E   N I G H T S', cx, gy - 14 * s);
+  ctx.fillText('E I G H T E E N   N I G H T S', cx, gy - 12 * s);
   LEVELS.forEach((level, i) => {
     const bx = gx + (i % cols) * (bw + gap);
     const by = gy + Math.floor(i / cols) * (bh + gap);
@@ -371,20 +379,26 @@ function drawTitle(ctx, state, view, t) {
     ctx.stroke();
     ctx.textAlign = 'left';
     ctx.fillStyle = unlocked ? PAL.paper : 'rgba(160,182,182,0.6)';
-    ctx.font = `700 ${14.5 * s}px Georgia, serif`;
-    ctx.fillText(`${i + 1}. ${level.name}`, bx + 10 * s, by + 24 * s);
+    const label = `${i + 1}. ${level.name.replace(/^The /, '')}`;
+    let labelSize = 14.5;
+    ctx.font = `700 ${labelSize * s}px Georgia, serif`;
+    while (ctx.measureText(label).width > bw - 16 * s && labelSize > 9.5) {
+      labelSize -= 0.5;
+      ctx.font = `700 ${labelSize * s}px Georgia, serif`;
+    }
+    ctx.fillText(label, bx + 10 * s, by + 21 * s);
     const lamps = state.progress.lamps[i] || 0;
     for (let j = 0; j < 3; j++) {
-      lampIcon(ctx, bx + 20 * s + j * 26 * s, by + 45 * s, 7 * s, unlocked && j < lamps, s);
+      lampIcon(ctx, bx + 20 * s + j * 26 * s, by + 37 * s, 6.5 * s, unlocked && j < lamps, s);
     }
     if (!unlocked) {
       ctx.fillStyle = 'rgba(186,208,206,0.75)';
       ctx.font = `italic ${12 * s}px Georgia, serif`;
-      ctx.fillText('fogged', bx + 66 * s, by + 49 * s);
+      ctx.fillText('fogged', bx + 66 * s, by + 41 * s);
     }
     if (unlocked) state.hitZones.push({ id: `level-${i}`, x: bx, y: by, w: bw, h: bh });
   });
-  toggleRow(ctx, state, view, cx, gy + 2 * (bh + gap) + 16 * s);
+  toggleRow(ctx, state, view, cx, gy + rows * (bh + gap) + 8 * s);
   ctx.textAlign = 'center';
   ctx.fillStyle = 'rgba(214,226,224,0.85)';
   ctx.font = `${14 * s}px Georgia, serif`;
@@ -464,14 +478,26 @@ function drawComplete(ctx, state, view, t) {
   void t;
 }
 
+function drawUrgencyVignette(ctx, state, view, t) {
+  if (!state.urgent || state.mode !== 'playing' || state.settings.reduceFlash) return;
+  const pulse = 0.5 + 0.5 * Math.sin(t * 9);
+  const g = ctx.createRadialGradient(view.w / 2, view.h / 2, Math.min(view.w, view.h) * 0.42,
+    view.w / 2, view.h / 2, Math.max(view.w, view.h) * 0.72);
+  g.addColorStop(0, 'rgba(120,20,10,0)');
+  g.addColorStop(1, `rgba(120,20,10,${0.10 + pulse * 0.16})`);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, view.w, view.h);
+}
+
 export function drawHud(ctx, state, view, t) {
+  drawUrgencyVignette(ctx, state, view, t);
   state.hitZones = [];
   if (state.mode === 'title') {
     drawTitle(ctx, state, view, t);
     return;
   }
   drawLevelPlate(ctx, state, view);
-  drawKeepersLog(ctx, state, view);
+  drawKeepersLog(ctx, state, view, t);
   drawChart(ctx, state, view, t);
   drawControlsHint(ctx, state, view);
   drawTeachBanner(ctx, state, view);
