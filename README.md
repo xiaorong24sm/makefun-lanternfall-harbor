@@ -1,4 +1,4 @@
-# Lanternfall Harbor — 雾港灯塔 · 光桥守夜人
+# Lanternfall Harbor — a maze where the road is light
 
 [![make.fun bounty](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
 [![rank](https://make.fun/badge/best-maze-game-20261212-1200/xiaorong24sm/makefun-lanternfall-harbor/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
@@ -16,7 +16,9 @@ Entered in the make.fun bounty
 
 - **Aim the beam** — mouse, or `Q` / `E`. The lens is heavy: it swings with
   inertia, so lead your turns.
-- **Walk** — `WASD`, arrow keys, or click a neighbouring cell.
+- **Walk** — `WASD`, arrow keys, or click a neighbouring cell. Hold a
+  direction to keep walking cell to cell; a tap mid-stride is buffered
+  and runs at the next cell.
 - **Undo** `U` · **Restart** `R` · **Pause** `Esc` · **Mute** `M`.
 - Bridges keep a fading **afterglow** for a few seconds after the beam
   leaves. If the road melts under you, you splash back to the last lamp
@@ -25,17 +27,23 @@ Entered in the make.fun bounty
   corners, a **prism** forks it in two, **sails and rooftops** cut it with
   shadow, **fog banks** drink it and shorten its reach, and **tide gates**
   only stand open while light itself holds them.
+- In the **last 10% before par** the timer pulses, the harbour edges
+  darken and a heartbeat joins the score; over par, one low toll and calm.
 - Every run is **timed and counted** (time, steps, oil), charted on a
   **harbour map that fills as you explore**, and rated 1–3 lamps:
   finish, gather every flask, beat par.
 
-## The twelve nights
+## The eighteen nights
+
+Eighteen 20×13 harbours, each a full maze of quays, roofs and fog-water.
 
 First Light → Residual Glow → The Mirror Quay → Sail Shadow → Fog Bank →
-Double Reflection → Prism Split → Tidegate Toll → Drifting Fog →
-Rooftop Crossing → Storm Night → Dawn Watch. Each night teaches one new
-way the light can betray or save you, then the last combines them all at
-dawn.
+Double Reflection → Prism Mirror → Prism Split → Tidegate Toll →
+Gate in the Fog → Drifting Fog → Sails over Rooftops → Rooftop Crossing →
+Storm Mirrors → Storm Night → The Oilkeeper's Round → Harbor of Teeth →
+Dawn Watch. Each night teaches one new way the light can betray or save
+you — mirrors, prisms, sail-shadow, fog, tide gates, storm — then the
+combination nights stack them, and the last combines them all at dawn.
 
 ## Running it
 
@@ -48,12 +56,12 @@ WebAudio in `game/src/`, split by job:
 | File | Job |
 | --- | --- |
 | `game/src/main.js` | state, input, beam inertia, residual, scoring |
-| `game/src/levels.js` | the twelve hand-built nights and their validation |
+| `game/src/levels.js` | the eighteen hand-built nights and their validation |
 | `game/src/beam.js` | cone ray-marching: mirrors, prism, shadow, fog |
 | `game/src/render-world.js` | isometric diorama: lighthouse, houses, boats |
 | `game/src/hud.js` | keeper's log, harbour chart, title/pause/rating |
 | `game/src/render-fx.js` | particles, beam-lit rain, grain and vignette |
-| `game/src/audio.js` | synthesised waves, foghorn, chimes, exit bell |
+| `game/src/audio.js` | synthesised score (pad, bass, melody; calm/storm/dawn moods), surf, foghorn, chimes, victory bells |
 | `game/src/prng.js` | seeded randomness and easing |
 
 `node main.ts` (Node ≥ 22.18) hands the entry in: it copies `game/` and
