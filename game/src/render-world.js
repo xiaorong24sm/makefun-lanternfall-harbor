@@ -390,6 +390,26 @@ function drawTile(ctx, state, view, x, y, t) {
           ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
         }
       }
+      if (ch !== 'I') {
+        // Wood grain: seeded wavy fibres + a knot, so lit decks read
+        // as timber under light rather than flat gold paint.
+        ctx.strokeStyle = `rgba(110,82,52,${0.18 + glow * 0.28})`;
+        ctx.lineWidth = 0.9 * s;
+        for (let gi = 0; gi < 3; gi++) {
+          const gf = -0.30 + gi * 0.30 + (((x * 13 + y * 7 + gi * 5) % 5) - 2) * 0.03;
+          const ga = project(view, x + 0.16, y + 0.5 + gf, lift);
+          const gm = project(view, x + 0.5, y + 0.5 + gf + Math.sin(x * 3 + gi) * 0.05, lift);
+          const gb = project(view, x + 0.84, y + 0.5 + gf, lift);
+          ctx.beginPath(); ctx.moveTo(ga.x, ga.y);
+          ctx.quadraticCurveTo(gm.x, gm.y, gb.x, gb.y); ctx.stroke();
+        }
+        if ((x * 7 + y * 11) % 4 === 0) {
+          const kp = project(view, x + 0.38 + ((x + y) % 3) * 0.14, y + 0.44, lift);
+          ctx.strokeStyle = `rgba(92,64,38,${0.35 + glow * 0.3})`;
+          ctx.beginPath(); ctx.ellipse(kp.x, kp.y, 3.2 * s, 1.7 * s, -0.5, 0, 6.283); ctx.stroke();
+          ctx.beginPath(); ctx.ellipse(kp.x, kp.y, 1.5 * s, 0.8 * s, -0.5, 0, 6.283); ctx.stroke();
+        }
+      }
       // Crystallised rim: bright edge while lit, ember edge on residual.
       diamond(ctx, view, x, y, lift, 6 * s);
       ctx.strokeStyle = lit > 0.03
@@ -475,6 +495,19 @@ function drawTile(ctx, state, view, x, y, t) {
       const p = project(view, x + 0.5 + dx, y + 0.5 + dy, lift);
       ctx.beginPath(); ctx.arc(p.x, p.y, r * s, 0, 6.283); ctx.fill();
     }
+    // Hairline cracks + a lit top edge give the quay cut-stone weight.
+    ctx.strokeStyle = `rgba(16,30,40,${0.30 + glow * 0.18})`;
+    ctx.lineWidth = 1 * s;
+    const crackSeed = (x * 17 + y * 29) % 5;
+    const ca = project(view, x + 0.22 + crackSeed * 0.09, y + 0.30, lift);
+    const cb = project(view, x + 0.42 + crackSeed * 0.07, y + 0.52, lift);
+    const cc = project(view, x + 0.36 + crackSeed * 0.10, y + 0.74, lift);
+    ctx.beginPath(); ctx.moveTo(ca.x, ca.y); ctx.lineTo(cb.x, cb.y); ctx.lineTo(cc.x, cc.y); ctx.stroke();
+    ctx.strokeStyle = `rgba(226,238,232,${0.18 + glow * 0.35})`;
+    ctx.lineWidth = 1.4 * s;
+    ctx.beginPath();
+    ctx.moveTo(top.x - hw, top.y); ctx.lineTo(top.x, top.y - hh); ctx.lineTo(top.x + hw, top.y);
+    ctx.stroke();
     if (level.rooftops && ch === '#') {
       // Roof ridge line so rooftop cells read as roofs, not quays.
       const a = project(view, x + 0.16, y + 0.5, lift + 5);
@@ -593,6 +626,14 @@ function drawHouse(ctx, state, view, x, y, t) {
   ctx.moveTo(corners[2].x, corners[2].y); ctx.lineTo(tops[2].x, tops[2].y);
   ctx.moveTo(corners[1].x, corners[1].y); ctx.lineTo(tops[1].x, tops[1].y);
   ctx.stroke();
+  // Plaster weather streaks under the eaves.
+  ctx.strokeStyle = `rgba(30,42,48,${0.22 - glow * 0.08})`;
+  ctx.lineWidth = 1.1 * s;
+  for (const fx of [0.24, 0.52, 0.78]) {
+    const wa = project(view, x + fx, y + 0.87, base + wallH - 2);
+    const wb = project(view, x + fx, y + 0.87, base + wallH * 0.45);
+    ctx.beginPath(); ctx.moveTo(wa.x, wa.y); ctx.lineTo(wb.x, wb.y); ctx.stroke();
+  }
   // Warm windows, breathing faintly; lit even in darkness so the maze
   // structure never disappears.
   const win = state.decor.windows.get(y * state.level.w + x) || [true, true, false, 0];
@@ -647,6 +688,16 @@ function drawHouse(ctx, state, view, x, y, t) {
     const b = { x: lerp(e3.x, r2.x, f), y: lerp(e3.y, r2.y, f) };
     const c = { x: lerp(e2.x, r1.x, f), y: lerp(e2.y, r1.y, f) };
     ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c.x, c.y); ctx.stroke();
+  }
+  // Shingle arcs along the south roof slope.
+  ctx.strokeStyle = `rgba(150,180,196,${0.16 + glow * 0.22})`;
+  ctx.lineWidth = 1 * s;
+  for (let si = 0; si < 5; si++) {
+    const sf = 0.14 + si * 0.18;
+    const sp = { x: lerp(e4.x, e3.x, sf), y: lerp(e4.y, e3.y, sf) };
+    const sq = { x: lerp(sp.x, r2.x, 0.42), y: lerp(sp.y, r2.y, 0.42) };
+    ctx.beginPath(); ctx.moveTo(sp.x, sp.y);
+    ctx.quadraticCurveTo(sq.x + 4 * s, sq.y, sq.x, sq.y - 3 * s); ctx.stroke();
   }
   ctx.strokeStyle = mix('#16242F', '#7E97A8', glow);
   ctx.lineWidth = 2.4 * s;
@@ -1088,7 +1139,7 @@ function drawOilFlask(ctx, state, view, x, y, t, glow) {
 }
 
 function drawKeeper(ctx, state, view, t) {
-  const s = view.scale;
+  const s = view.scale * 1.13; // hero scale: face and scarf read at thumbnail size
   const k = state.keeper;
   const anim = state.keeperAnim
     || { gait: 0, stride: 0, bob: 0, sway: 0, lean: 0, speed: 0, moving: false, dirX: 1, dirY: 0 };
@@ -1201,7 +1252,11 @@ function drawKeeper(ctx, state, view, t) {
   ctx.quadraticCurveTo(bodyX + 10.4 * s, bodyY - 24 * s, bodyX + 11.4 * s, bodyY - 5 * s);
   ctx.quadraticCurveTo(bodyX, bodyY - 2 * s, bodyX - 11.4 * s, bodyY - 5 * s);
   ctx.closePath();
-  ctx.fillStyle = '#27455C';
+  const cloakGrad = ctx.createLinearGradient(bodyX - 12 * s, bodyY - 30 * s, bodyX + 12 * s, bodyY);
+  cloakGrad.addColorStop(0, '#33566E');
+  cloakGrad.addColorStop(0.55, '#27455C');
+  cloakGrad.addColorStop(1, '#182E40');
+  ctx.fillStyle = cloakGrad;
   ctx.fill();
   ctx.strokeStyle = 'rgba(6,18,30,0.85)';
   ctx.lineWidth = 2.2 * s;
@@ -1251,10 +1306,38 @@ function drawKeeper(ctx, state, view, t) {
   const headY = bodyY - 32 * s;
   ctx.fillStyle = '#1E3648';
   ctx.beginPath(); ctx.arc(bodyX, headY, 9.2 * s, 0, 6.283); ctx.fill();
-  ctx.fillStyle = '#E8C39A';
+  const skinGrad = ctx.createRadialGradient(
+    bodyX + 3.4 * s * face, headY - 1 * s, 1, bodyX + 1.9 * s * face, headY + 1.4 * s, 7 * s);
+  skinGrad.addColorStop(0, '#F4D7B2');
+  skinGrad.addColorStop(0.65, '#E8C39A');
+  skinGrad.addColorStop(1, '#C99B72');
+  ctx.fillStyle = skinGrad;
   ctx.beginPath(); ctx.arc(bodyX + 1.9 * s * face, headY + 1.4 * s, 5.6 * s, 0, 6.283); ctx.fill();
+  // Ear, hair tuft escaping the hood, and a blinking eye with catchlight.
+  ctx.fillStyle = '#D9AE82';
+  ctx.beginPath(); ctx.arc(bodyX - 0.6 * s * face, headY + 1.8 * s, 1.7 * s, 0, 6.283); ctx.fill();
+  ctx.strokeStyle = 'rgba(90,64,44,0.9)';
+  ctx.lineWidth = 1.5 * s; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(bodyX + 0.4 * s * face, headY - 3.6 * s);
+  ctx.quadraticCurveTo(bodyX + 3.2 * s * face, headY - 5.2 * s, bodyX + 5.4 * s * face, headY - 3.4 * s);
+  ctx.stroke();
+  const keeperBlink = (t % 3.7) > 3.58 ? 0.15 : 1;
   ctx.fillStyle = '#22364A';
-  ctx.beginPath(); ctx.arc(bodyX + 3.4 * s * face, headY + 0.6 * s, 1.05 * s, 0, 6.283); ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(bodyX + 3.4 * s * face, headY + 0.6 * s, 1.05 * s, 1.05 * keeperBlink * s, 0, 0, 6.283);
+  ctx.fill();
+  if (keeperBlink > 0.5) {
+    ctx.fillStyle = 'rgba(255,250,235,0.95)';
+    ctx.beginPath(); ctx.arc(bodyX + 3.75 * s * face, headY + 0.25 * s, 0.34 * s, 0, 6.283); ctx.fill();
+  }
+  // Mouth line above the beard.
+  ctx.strokeStyle = 'rgba(130,80,58,0.85)';
+  ctx.lineWidth = 1.1 * s;
+  ctx.beginPath();
+  ctx.moveTo(bodyX + 3.6 * s * face, headY + 4.1 * s);
+  ctx.quadraticCurveTo(bodyX + 4.8 * s * face, headY + 4.5 * s, bodyX + 5.8 * s * face, headY + 4.0 * s);
+  ctx.stroke();
   // Hood rim, brow, nose, cheek warmth and a short keeper's beard.
   ctx.strokeStyle = 'rgba(150,185,195,0.55)';
   ctx.lineWidth = 1.6 * s;
@@ -1276,6 +1359,15 @@ function drawKeeper(ctx, state, view, t) {
   ctx.beginPath();
   ctx.ellipse(bodyX + 3.2 * s * face, headY + 5.6 * s, 3.4 * s, 2.2 * s, 0.3 * face, 0, Math.PI);
   ctx.fill();
+  ctx.strokeStyle = 'rgba(210,190,165,0.55)';
+  ctx.lineWidth = 0.9 * s;
+  for (const bf of [-1.6, 0, 1.6]) {
+    ctx.beginPath();
+    ctx.moveTo(bodyX + (3.2 + bf) * s * face, headY + 5.8 * s);
+    ctx.quadraticCurveTo(bodyX + (3.4 + bf) * s * face, headY + 7.4 * s,
+      bodyX + (3.0 + bf * 0.7) * s * face, headY + 8.2 * s);
+    ctx.stroke();
+  }
   // Free arm swinging opposite the lantern arm, mitten at the end.
   const freeSwing = Math.sin(gait) * 3.4 * s * stride;
   const freeHandX = bodyX - 8.6 * s * face + vx * freeSwing;
@@ -1463,7 +1555,7 @@ function drawRoute(ctx, state, view) {
 // His beat is drawn as a dashed red line so the danger zone — and
 // the gap you must time — is visible before he ever catches you.
 function drawGuardian(ctx, state, view, patrol, t) {
-  const s = view.scale;
+  const s = view.scale * 1.10; // matches keeper hero scale
   const wt = state.wardenTime != null ? state.wardenTime : state.time;
   const g = guardianAt(patrol, wt);
   const a = project(view, patrol.from[0] + 0.5, patrol.from[1] + 0.5, 9);
@@ -1546,7 +1638,11 @@ function drawGuardian(ctx, state, view, patrol, t) {
   ctx.quadraticCurveTo(c.x + 11.2 * s, bodyY - 25 * s, c.x + 12.4 * s, bodyY - 4 * s);
   ctx.quadraticCurveTo(c.x, bodyY - 1 * s, c.x - 12.4 * s, bodyY - 4 * s);
   ctx.closePath();
-  ctx.fillStyle = '#A83A28';
+  const coatGrad = ctx.createLinearGradient(c.x - 12 * s, bodyY - 31 * s, c.x + 12 * s, bodyY);
+  coatGrad.addColorStop(0, '#C04A32');
+  coatGrad.addColorStop(0.55, '#A83A28');
+  coatGrad.addColorStop(1, '#742416');
+  ctx.fillStyle = coatGrad;
   ctx.fill();
   ctx.strokeStyle = 'rgba(40,8,4,0.9)';
   ctx.lineWidth = 2.2 * s;
@@ -1582,10 +1678,23 @@ function drawGuardian(ctx, state, view, patrol, t) {
   ], '#EFE6CF');
   // Head, tall hat with a vermilion band.
   const headY = bodyY - 34 * s;
-  ctx.fillStyle = '#E8C39A';
+  const wSkin = ctx.createRadialGradient(c.x + 3 * s * g.face, headY - 1.4 * s, 1, c.x + 1.4 * s * g.face, headY, 6.4 * s);
+  wSkin.addColorStop(0, '#F0D0A8'); wSkin.addColorStop(1, '#C79A70');
+  ctx.fillStyle = wSkin;
   ctx.beginPath(); ctx.arc(c.x + 1.4 * s * g.face, headY, 5 * s, 0, 6.283); ctx.fill();
+  ctx.fillStyle = '#D9AE82';
+  ctx.beginPath(); ctx.arc(c.x - 1.2 * s * g.face, headY + 0.6 * s, 1.5 * s, 0, 6.283); ctx.fill();
+  ctx.fillStyle = 'rgba(214,120,96,0.32)';
+  ctx.beginPath(); ctx.arc(c.x + 2.4 * s * g.face, headY + 2.2 * s, 1.7 * s, 0, 6.283); ctx.fill();
+  const wardenBlink = ((t + 1.9) % 4.3) > 4.18 ? 0.15 : 1;
   ctx.fillStyle = '#22364A';
-  ctx.beginPath(); ctx.arc(c.x + 3.2 * s * g.face, headY - 0.4 * s, 1.05 * s, 0, 6.283); ctx.fill();
+  ctx.beginPath();
+  ctx.ellipse(c.x + 3.2 * s * g.face, headY - 0.4 * s, 1.05 * s, 1.05 * wardenBlink * s, 0, 0, 6.283);
+  ctx.fill();
+  if (wardenBlink > 0.5) {
+    ctx.fillStyle = 'rgba(255,250,235,0.95)';
+    ctx.beginPath(); ctx.arc(c.x + 3.55 * s * g.face, headY - 0.75 * s, 0.32 * s, 0, 6.283); ctx.fill();
+  }
   // Brow, nose and the warden's moustache.
   ctx.strokeStyle = 'rgba(50,34,24,0.85)';
   ctx.lineWidth = 1.4 * s;
@@ -1608,6 +1717,10 @@ function drawGuardian(ctx, state, view, patrol, t) {
   ctx.fillRect(c.x - 8.6 * s, headY - 5.4 * s, 17.2 * s, 2.4 * s);
   ctx.fillStyle = PAL.vermilion;
   ctx.fillRect(c.x - 6.4 * s, headY - 8.4 * s, 12.8 * s, 3 * s);
+  ctx.fillStyle = 'rgba(190,214,224,0.28)';
+  ctx.fillRect(c.x - 6.4 * s, headY - 15 * s, 3.2 * s, 11 * s);
+  ctx.fillStyle = PAL.lampDeep;
+  ctx.fillRect(c.x + 2.6 * s * g.face - 1.6 * s, headY - 8.7 * s, 3.2 * s, 3.6 * s);
   // Cudgel arm swinging against the stride.
   const handX = c.x + 8.6 * s * g.face;
   const handY = bodyY - 16 * s + Math.sin(wt * 7.2) * 2.4 * s;

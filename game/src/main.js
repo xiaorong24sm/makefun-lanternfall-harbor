@@ -1026,11 +1026,33 @@ function draw() {
   }
   drawHud(ctx, state, view, clock);
   drawFinish(ctx, view, state.settings.reduceFlash);
-  // Harbour fade-in: every level / mode change arrives through fog.
-  if (state.transitionAge < 0.55 && !state.photo) {
-    const f = 1 - state.transitionAge / 0.55;
-    ctx.fillStyle = `rgba(6,18,30,${(f * f * 0.92).toFixed(3)})`;
+  // Harbour transition: fog banks sweep off the water in layers while
+  // a thin gold horizon line opens — a wipe with depth, not a flat fade.
+  if (state.transitionAge < 0.85 && !state.photo) {
+    const age = state.transitionAge;
+    const f = 1 - age / 0.85;
+    const ease = 1 - Math.pow(1 - age / 0.85, 3);
+    ctx.fillStyle = `rgba(6,18,30,${(f * f * 0.78).toFixed(3)})`;
     ctx.fillRect(0, 0, view.w, view.h);
+    for (let i = 0; i < 7; i++) {
+      const bandY = view.h * (0.08 + i * 0.14);
+      const drift = (ease * (0.55 + i * 0.09) + i * 0.13) % 1.35;
+      const bx = view.w * (drift - 0.18);
+      const bw = view.w * (0.34 + (i % 3) * 0.10);
+      const bh = view.h * (0.055 + (i % 2) * 0.025);
+      const g = ctx.createRadialGradient(bx, bandY, 4, bx, bandY, bw);
+      g.addColorStop(0, `rgba(196,218,216,${(0.30 * f).toFixed(3)})`);
+      g.addColorStop(1, 'rgba(196,218,216,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.ellipse(bx, bandY, bw, bh, 0, 0, 6.283); ctx.fill();
+    }
+    const lineW = view.w * 0.72 * ease;
+    ctx.strokeStyle = `rgba(232,185,92,${(0.75 * f).toFixed(3)})`;
+    ctx.lineWidth = Math.max(1, 1.6 * (view.scale || 1));
+    ctx.beginPath();
+    ctx.moveTo(view.w / 2 - lineW / 2, view.h * 0.40);
+    ctx.lineTo(view.w / 2 + lineW / 2, view.h * 0.40);
+    ctx.stroke();
   }
 }
 
