@@ -16,7 +16,7 @@ import { decisionPreview } from './decision.js';
 import { traceBeam } from './beam.js';
 import { makeView, drawWorld, makeDecor, unproject, project } from './render-world.js';
 import { drawHud, formatTime } from './hud.js';
-import { Particles, Popups, drawRain, drawFinish, drawVignette } from './render-fx.js';
+import { Particles, Popups, drawRain, drawFinish, drawVignette, JUICE, comfortScale } from './render-fx.js';
 import { HarbourAudio } from './audio.js';
 import { guardiansForLevel, guardianAt, guardianCatches } from './guardian.js';
 import { clamp, lerp, angleDelta } from './prng.js';
@@ -53,23 +53,40 @@ function loadProgress() {
         }
         const daily = {};
         if (data.daily && typeof data.daily === 'object' && !Array.isArray(data.daily)) {
-          for (const [k, v] of Object.entries(data.daily)) {
+          // Keep the newest ~2 months of daily records; a save that
+          // grows forever eventually fails to write at all.
+          const entries = Object.entries(data.daily)
+            .filter(([k]) => /^\d{4}-\d{2}-\d{2}$/.test(k))
+            .sort(([a], [b]) => (a < b ? -1 : 1))
+            .slice(-62);
+          for (const [k, v] of entries) {
             if (v && typeof v === 'object') {
               daily[k] = { lamps: Math.round(num(v.lamps, 0, 3)),
                 time: num(v.time, 0, 86400) };
             }
           }
         }
+        const saved = (data.settings && typeof data.settings === 'object' &&
+          !Array.isArray(data.settings)) ? data.settings : {};
         return {
           unlocked: Math.round(num(data.unlocked, 0, LEVELS.length - 1)),
           lamps, best, daily,
           endlessBest: Math.round(num(data.endlessBest, 0, 1e9)),
           trialBest: num(data.trialBest, 0, 86400),
+          // Comfort choices persist with progress; null means the
+          // player never chose, so prefers-reduced-motion decides.
+          settings: {
+            reduceShake: typeof saved.reduceShake === 'boolean' ? saved.reduceShake : null,
+            reduceFlash: typeof saved.reduceFlash === 'boolean' ? saved.reduceFlash : null,
+            muted: saved.muted === true,
+            volume: Number.isFinite(saved.volume) ? clamp(saved.volume, 0, 1) : 0.8,
+          },
         };
       }
     }
   } catch { /* private mode: play without saving */ }
-  return { unlocked: 0, lamps: [], best: {}, daily: {}, endlessBest: 0, trialBest: 0 };
+  return { unlocked: 0, lamps: [], best: {}, daily: {}, endlessBest: 0, trialBest: 0,
+    settings: { reduceShake: null, reduceFlash: null, muted: false, volume: 0.8 } };
 }
 function saveProgress() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(state.progress)); } catch { /* ignore */ }
@@ -158,10 +175,12 @@ const state = {
   trauma: 0,
   hitStop: 0,
   flash: 0,
+  hurtFlash: 0,         // edge vignette after a catch / splash (decays, never strobes)
   hoverId: null,
+  focusId: null,        // keyboard-focused HUD zone (Tab cycles hitZones)
   hitZones: [],
   progress: loadProgress(),
-  settings: { reduceShake: false, reduceFlash: false, muted: false },
+  settings: { reduceShake: false, reduceFlash: false, muted: false, volume: 0.8 },
   photo: params.has('shot'),
   mirrorWasLit: false,
   prismWasLit: false,
@@ -177,6 +196,63 @@ const state = {
 state.decor = makeDecor(state.level);
 state.titlePage = floorForNight(state.progress.unlocked + 1).index;
 
+// Comfort settings: a saved choice wins; otherwise the operating
+// system's prefers-reduced-motion sets shake/flash reduction, and a
+// later OS change is followed until the player chooses by hand.
+const reducedMotionQuery = typeof matchMedia === 'function'
+  ? matchMedia('(prefers-reduced-motion: reduce)') : null;
+const comfortChosen = { shake: false, flash: false };
+{
+  const saved = state.progress.settings || {};
+  comfortChosen.shake = saved.reduceShake != null;
+  comfortChosen.flash = saved.reduceFlash != null;
+  const osReduced = !!(reducedMotionQuery && reducedMotionQuery.matches);
+  state.settings = {
+    reduceShake: saved.reduceShake != null ? saved.reduceShake : osReduced,
+    reduceFlash: saved.reduceFlash != null ? saved.reduceFlash : osReduced,
+    muted: !!saved.muted,
+    volume: Number.isFinite(saved.volume) ? saved.volume : 0.8,
+  };
+}
+function syncComfort() {
+  const c = comfortScale(state.settings);
+  particles.countScale = c.particles;
+  popups.motionScale = c.popupMotion;
+  audio.setMuted(state.settings.muted);
+  audio.setVolume(state.settings.volume);
+  // Until the player chooses by hand, shake/flash stay null in the
+  // save so prefers-reduced-motion keeps deciding on each load —
+  // otherwise the first completion would freeze the OS-derived
+  // values in as if they were a deliberate choice.
+  state.progress.settings = {
+    ...state.settings,
+    reduceShake: comfortChosen.shake ? state.settings.reduceShake : null,
+    reduceFlash: comfortChosen.flash ? state.settings.reduceFlash : null,
+  };
+}
+syncComfort();
+if (reducedMotionQuery && reducedMotionQuery.addEventListener) {
+  reducedMotionQuery.addEventListener('change', (event) => {
+    // Each comfort field follows the OS until chosen by hand,
+    // independently: picking shake must not freeze flash.
+    if (!comfortChosen.shake) state.settings.reduceShake = event.matches;
+    if (!comfortChosen.flash) state.settings.reduceFlash = event.matches;
+    syncComfort();
+  });
+}
+
+// Layered feedback by tier (see the verbs table in render-fx.js):
+// every call fires its layers on the same frame the event happens.
+function juiceBurst(x, y, z, tier, opts = {}) {
+  particles.spawn(x, y, z, { count: JUICE[tier].particles, ...opts });
+}
+function juiceImpact(tier) {
+  const c = comfortScale(state.settings);
+  state.trauma = Math.min(1, state.trauma + JUICE[tier].trauma * c.shake);
+  state.hitStop = JUICE[tier].hitStop * c.hitStop;
+  if (JUICE[tier].flash) state.flash = JUICE[tier].flash * c.flash;
+}
+
 let view = makeView(1280, 720, state.level);
 let clock = 0;
 
@@ -186,7 +262,15 @@ function resize() {
   canvas.height = Math.round(innerHeight * dpr);
   canvas.style.width = `${innerWidth}px`;
   canvas.style.height = `${innerHeight}px`;
-  view = makeView(innerWidth, innerHeight, state.level);
+  // Safe-area insets from CSS env() (notch / home bar); zero on
+  // ordinary desktop windows, so the layout there is unchanged.
+  let safe = null;
+  try {
+    const style = getComputedStyle(document.documentElement);
+    const px = (name) => parseFloat(style.getPropertyValue(name)) || 0;
+    safe = { l: px('--safe-l'), r: px('--safe-r'), t: px('--safe-t'), b: px('--safe-b') };
+  } catch { safe = null; }
+  view = makeView(innerWidth, innerHeight, state.level, safe);
   view.dpr = dpr;
 }
 addEventListener('resize', resize);
@@ -321,16 +405,18 @@ function startDaily(dateStr = todayStr()) {
 
 function startEndless(depth = 1, score = 0, seed = null) {
   state.runMode = 'endless';
-  state.endlessDepth = depth;
-  state.endlessScore = score;
+  state.endlessDepth = Math.max(1, Math.floor(Number.isFinite(depth) ? depth : 1));
+  state.endlessScore = Math.max(0, Math.floor(Number.isFinite(score) ? score : 0));
+  depth = state.endlessDepth;
   state.endlessSeed = seed || `run-${Date.now().toString(36)}`;
   beginLevel(parseLevelDef(endlessDef(state.endlessSeed, depth), depth - 1), 'playing');
 }
 
 function startTrial(stage = 1, total = 0, seed = null) {
   state.runMode = 'trial';
-  state.trialStage = stage;
-  state.trialTotal = total;
+  state.trialStage = clamp(Math.floor(Number.isFinite(stage) ? stage : 1), 1, 3);
+  state.trialTotal = Math.max(0, Number.isFinite(total) ? total : 0);
+  stage = state.trialStage;
   state.trialSeed = seed || weekSeed();
   beginLevel(parseLevelDef(trialDef(state.trialSeed, stage), stage - 1), 'playing');
 }
@@ -382,6 +468,9 @@ function beginLevel(level, mode = 'playing') {
   state.transitionAge = 0;
   state.portalCooldown = 0;
   state.catchGrace = 0;
+  state.hurtFlash = 0;
+  state.focusId = null;
+  state.hoverId = null;
   state.residualMax = state.level.residual;
   state.residual = new Map();
   state.explored = new Set();
@@ -390,7 +479,7 @@ function beginLevel(level, mode = 'playing') {
   state.steps = 0;
   state.time = 0;
   state.undoStack = [];
-  state.teachFade = 9;
+  state.teachFade = 8; // seconds the teach banner stays up
   state.completeAge = 0;
   state.trauma = 0;
   state.hitStop = 0;
@@ -494,6 +583,8 @@ function tryMove(dx, dy, chained = false) {
   if (dx !== 0) state.keeper.face = dx;
   if (!cellWalkable(nx, ny)) {
     audio.bump();
+    juiceBurst(state.keeper.x + 0.5 + dx * 0.4, state.keeper.y + 0.5 + dy * 0.4,
+      0.25, 'tiny', { color: '#9FB4B2', speed: 0.6, life: 0.35, size: 1.5 });
     state.heldRetry = 0.3;
     state.keeperSquashVel -= 0.35;
     state.bumpAnim = { dx, dy, age: 0 };
@@ -588,8 +679,15 @@ function arriveKeeper() {
   if ((here === 'T' || here === 'U') && state.portalCooldown <= 0 &&
       state.level.portals && state.level.portals.T && state.level.portals.U) {
     const dest = here === 'T' ? state.level.portals.U : state.level.portals.T;
-    particles.spawn(state.keeper.x + 0.5, state.keeper.y + 0.5, 0.9,
-      { count: 26, color: '#C9A8FF', speed: 2.0, life: 0.8, size: 2.6 });
+    // Big tier, both ends: burst + twin rings at departure and
+    // arrival, a stretch squash, lantern swing and a whoosh — the
+    // jump reads even with shake reduced and colour ignored.
+    juiceBurst(state.keeper.x + 0.5, state.keeper.y + 0.5, 0.9, 'big',
+      { color: '#C9A8FF', speed: 2.0, life: 0.8, size: 2.6 });
+    particles.ring(state.keeper.x + 0.5, state.keeper.y + 0.5,
+      { color: '#DCC8FF', radius: 34 });
+    particles.ring(state.keeper.x + 0.5, state.keeper.y + 0.5,
+      { color: '#C9A8FF', radius: 46, delay: 0.09, life: 0.65 });
     state.keeper.x = dest.x;
     state.keeper.y = dest.y;
     state.keeper.rx = dest.x;
@@ -597,19 +695,47 @@ function arriveKeeper() {
     state.route.push({ x: dest.x, y: dest.y });
     state.portalCooldown = 1.4;
     state.keeperOnBridge = false;
+    // Fresh press required on the far pad: a direction held through
+    // the jump (or buffered) must not walk the keeper off blind —
+    // the held-retry path would otherwise do exactly that.
+    state.heldMoves = [];
+    state.bufferedMove = null;
     exploreAround(dest.x, dest.y);
-    particles.spawn(dest.x + 0.5, dest.y + 0.5, 0.9,
-      { count: 26, color: '#C9A8FF', speed: 2.0, life: 0.8, size: 2.6 });
+    juiceBurst(dest.x + 0.5, dest.y + 0.5, 0.9, 'big',
+      { color: '#C9A8FF', speed: 2.0, life: 0.8, size: 2.6 });
+    particles.ring(dest.x + 0.5, dest.y + 0.5,
+      { color: '#DCC8FF', radius: 34 });
+    particles.ring(dest.x + 0.5, dest.y + 0.5,
+      { color: '#C9A8FF', radius: 46, delay: 0.09, life: 0.65 });
+    state.keeperSquashVel += 0.55;
+    state.lanternVel += 1.4;
+    state.trauma = Math.min(1, state.trauma +
+      0.14 * comfortScale(state.settings).shake);
     popups.add(dest.x + 0.5, dest.y + 0.5, 'through the violet ring', '#DCC8FF');
-    audio.prismShimmer();
+    audio.portal();
     announce('Through the violet portal ring to its twin across the harbour.');
     return true; // teleported: caller stops the chain here
   }
   if (!fx || !fx.oil) return false;
-  audio.oilPickup();
-  particles.spawn(fx.x + 0.5, fx.y + 0.5, 0.7, { count: 16, color: '#E8B95C', speed: 1.5, life: 0.8, size: 2.6 });
-  popups.add(fx.x + 0.5, fx.y + 0.5, '+ oil · afterglow grows');
-  state.keeperSquashVel += 0.5;
+  // Small tier per flask (burst + ring + popup + squash + chime a
+  // semitone higher each time); the last flask is big: twin rings,
+  // a second delayed wave, and words that say the set is complete.
+  const lastFlask = state.oil >= state.level.oils.length;
+  audio.oilPickup(state.oil - 1);
+  juiceBurst(fx.x + 0.5, fx.y + 0.5, 0.7, lastFlask ? 'big' : 'small',
+    { color: '#E8B95C', speed: 1.5, life: 0.8, size: 2.6 });
+  particles.ring(fx.x + 0.5, fx.y + 0.5, { color: '#F6E7A8', radius: 30 });
+  if (lastFlask) {
+    particles.ring(fx.x + 0.5, fx.y + 0.5,
+      { color: '#E8B95C', radius: 44, delay: 0.1, life: 0.65 });
+    juiceBurst(fx.x + 0.5, fx.y + 0.5, 1.0, 'small',
+      { color: '#FFF2C0', speed: 1.9, life: 0.9, size: 2.4, delay: 0.12 });
+    announce('Every oil flask gathered. The lamp for oil is yours if you finish.');
+  }
+  popups.add(fx.x + 0.5, fx.y + 0.5,
+    lastFlask ? 'all oil gathered · afterglow grows' : '+ oil · afterglow grows');
+  state.keeperSquashVel += lastFlask ? 0.7 : 0.5;
+  state.lanternVel += 0.5;
   return false;
 }
 
@@ -738,16 +864,19 @@ function fallInHarbour() {
   audio.fail();
   particles.spawn(x + 0.5, y + 0.5, 0.3, { count: 34, color: '#BFD8D4', speed: 2.1, life: 0.9, size: 2.8 });
   particles.ripple(x + 0.5, y + 0.5);
-  popups.add(x + 0.5, y + 0.5, 'the road melted · +5s', '#E8A37C');
+  popups.add(x + 0.5, y + 0.5, 'the road melted · +5s', '#FFC4A3');
+  particles.ring(x + 0.5, y + 0.5, { color: '#BFD8D4', radius: 40, life: 0.7 });
   state.time += 5;
-  state.trauma = Math.min(1, state.trauma + 0.55);
-  state.hitStop = state.settings.reduceFlash ? 0 : 0.055;
+  juiceImpact('big');
+  state.hurtFlash = 0.85;
   state.keeper.x = state.checkpoint.x;
   state.keeper.y = state.checkpoint.y;
   state.keeper.rx = state.checkpoint.x;
   state.keeper.ry = state.checkpoint.y;
   resetKeeperAnim();
   state.catchGrace = 3;
+  state.undoStack = []; // the +5s price cannot be undone away
+  state.heldMoves = [];
   state.route.push({ ...state.checkpoint });
   state.keeperSquashVel -= 0.6;
   state.lanternVel += 1.2;
@@ -764,17 +893,20 @@ function caughtByGuardian() {
   const { x, y } = state.keeper;
   audio.alarm();
   particles.spawn(x + 0.5, y + 0.5, 0.9, { count: 26, color: '#E2543C', speed: 2.0, life: 0.8, size: 2.6 });
-  popups.add(x + 0.5, y + 0.5, 'caught by the warden · +5s', '#FF9A6B');
+  popups.add(x + 0.5, y + 0.5, 'caught by the warden · +5s', '#FFC4A3');
+  particles.ring(x + 0.5, y + 0.5, { color: '#FF9A6B', radius: 40, life: 0.7 });
   state.time += 5;
   state.caught++;
-  state.trauma = Math.min(1, state.trauma + 0.5);
-  state.hitStop = state.settings.reduceFlash ? 0 : 0.05;
+  juiceImpact('big');
+  state.hurtFlash = 0.85;
   state.keeper.x = state.checkpoint.x;
   state.keeper.y = state.checkpoint.y;
   state.keeper.rx = state.checkpoint.x;
   state.keeper.ry = state.checkpoint.y;
   resetKeeperAnim();
   state.catchGrace = 3;
+  state.undoStack = []; // the +5s price cannot be undone away
+  state.heldMoves = [];
   state.route.push({ ...state.checkpoint });
   state.keeperSquashVel -= 0.6;
   state.lanternVel += 1.2;
@@ -822,6 +954,7 @@ function useTool(id) {
     if (state.moveAnim > 0) return refuse('anchor when you land');
     const here = cellAt(state.level, kx, ky);
     if (here === 'T' || here === 'U') return refuse('anchor needs stone, not a ring');
+    if (here === 'X') return refuse('anchor needs stone, not the gate');
     if (!SOLID.has(here)) return refuse('anchor needs stone');
     if (state.anchor && state.anchor.x === kx && state.anchor.y === ky) {
       return refuse('anchor already here');
@@ -863,8 +996,9 @@ function useTool(id) {
   }
   state.tools[id]--;
   state.toolFlash = { id, age: 0 };
-  particles.spawn(kx + 0.5, ky + 0.5, 0.9,
-    { count: 18, color: '#F6E7A8', speed: 1.7, life: 0.7, size: 2.4 });
+  juiceBurst(kx + 0.5, ky + 0.5, 0.9, 'small',
+    { color: '#F6E7A8', speed: 1.7, life: 0.7, size: 2.4 });
+  particles.ring(kx + 0.5, ky + 0.5, { color: '#F6E7A8', radius: 28 });
   updateBeam();
   return true;
 }
@@ -885,7 +1019,7 @@ function completeLevel() {
     if (!prevBest || state.time < prevBest) state.progress.best[i] = Math.round(state.time * 10) / 10;
   } else if (state.runMode === 'daily') {
     const prev = state.progress.daily[state.dailyDate];
-    if (!prev || lamps > prev.lamps || state.time < prev.time) {
+    if (!prev || lamps > prev.lamps || (lamps === prev.lamps && state.time < prev.time)) {
       state.progress.daily[state.dailyDate] =
         { lamps, time: Math.round(state.time * 10) / 10 };
     }
@@ -909,10 +1043,25 @@ function completeLevel() {
   audio.setTension(false);
   state.urgent = false;
   audio.victory(lamps, state.runMode === 'nights' && i >= LEVELS.length - 1);
-  state.flash = state.settings.reduceFlash ? 0 : 0.5;
+  // Huge tier: capped flash, a breath of hit-stop, staggered rings
+  // and a delayed second wave over the gate — layered, not louder.
+  juiceImpact('huge');
   const exit = state.level.exit;
-  particles.spawn(exit.x + 0.5, exit.y + 0.5, 1.6, { count: 60, color: '#F6E7A8', speed: 2.6, life: 1.5, size: 3 });
-  particles.spawn(exit.x + 0.5, exit.y + 0.5, 1.2, { count: 30, color: '#E2543C', speed: 2.0, life: 1.3, size: 2.6 });
+  juiceBurst(exit.x + 0.5, exit.y + 0.5, 1.6, 'huge',
+    { color: '#F6E7A8', speed: 2.6, life: 1.5, size: 3 });
+  juiceBurst(exit.x + 0.5, exit.y + 0.5, 1.2, 'big',
+    { color: '#E2543C', speed: 2.0, life: 1.3, size: 2.6 });
+  juiceBurst(exit.x + 0.5, exit.y + 0.5, 1.9, 'big',
+    { color: '#FFF2C0', speed: 2.2, life: 1.4, size: 2.6, delay: 0.22 });
+  for (let ringI = 0; ringI < 3; ringI++) {
+    particles.ring(exit.x + 0.5, exit.y + 0.5, {
+      color: ringI === 1 ? '#FF9A6B' : '#F6E7A8',
+      radius: 38 + ringI * 18, delay: ringI * 0.14, life: 0.8,
+    });
+  }
+  state.focusId = (state.runMode === 'daily' ||
+    (state.runMode === 'trial' && state.trialStage >= 3) ||
+    (state.runMode === 'nights' && i >= LEVELS.length - 1)) ? 'levels' : 'next';
   announce(`${state.level.name} complete in ${formatTime(state.time)}, ${state.steps} steps, ${lamps} lamps.`);
 }
 
@@ -921,8 +1070,14 @@ function completeLevel() {
 function step(dt) {
   if (state.mode === 'paused') {
     // Paused means paused: no residual decay, no beam drift, no stride
-    // finishing, no warden creep. Only the panel's enter ease runs.
+    // finishing, no warden creep. Only the panel's enter ease runs —
+    // and shake/flash decay, so pausing mid-impact does not freeze
+    // the world at a shaken offset behind the panel.
     state.pauseAge += dt;
+    state.trauma = Math.max(0, state.trauma - dt * 2.4);
+    state.flash = Math.max(0, state.flash - dt * 2.4);
+    state.hurtFlash = Math.max(0, state.hurtFlash - dt * 2.4);
+    state.hitStop = 0;
     return;
   }
   clock += dt;
@@ -967,7 +1122,7 @@ function step(dt) {
 
   if (state.mode === 'playing') {
     state.time += dt;
-    state.teachFade = Math.max(0, state.teachFade - dt * 0.14);
+    state.teachFade = Math.max(0, state.teachFade - dt);
     // Last 10% before par: pulse, vignette, heartbeat tension layer.
     // Over par the urgency stops and a single low toll marks the crossing.
     const wasUrgent = state.urgent;
@@ -1078,6 +1233,7 @@ function step(dt) {
   }
   state.trauma = Math.max(0, state.trauma - dt * 1.7);
   state.flash = Math.max(0, state.flash - dt * 1.8);
+  state.hurtFlash = Math.max(0, state.hurtFlash - dt * 1.6);
   particles.update(dt);
   popups.update(dt);
   audio.update(dt);
@@ -1088,8 +1244,10 @@ function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.imageSmoothingEnabled = true;
   if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
-  // Trauma-squared camera shake: moves the camera, never the simulation.
-  const shakeAmp = state.settings.reduceShake ? 0.25 : 1;
+  // Trauma-squared camera shake: moves the camera, never the
+  // simulation, and never the HUD (drawn after the restore below).
+  // Reduced shake means no shake, not a quarter of it.
+  const shakeAmp = comfortScale(state.settings).shake;
   const shake = state.trauma * state.trauma * 13 * shakeAmp;
   const shX = shake ? (Math.sin(clock * 91.7) + Math.sin(clock * 47.3)) * 0.5 * shake : 0;
   const shY = shake ? (Math.cos(clock * 83.1) + Math.sin(clock * 59.9)) * 0.5 * shake : 0;
@@ -1103,6 +1261,25 @@ function draw() {
   if (state.flash > 0) {
     ctx.fillStyle = `rgba(246,231,168,${state.flash * 0.35})`;
     ctx.fillRect(0, 0, view.w, view.h);
+  }
+  if (state.hurtFlash > 0) {
+    // Catch/splash edge: a vermilion frame that decays once. With
+    // flash reduced it becomes a steady thin border — the event is
+    // still marked, without a luminance swing.
+    const reduced = state.settings.reduceFlash;
+    if (reduced) {
+      ctx.strokeStyle = `rgba(226,84,60,${0.55 * state.hurtFlash})`;
+      ctx.lineWidth = Math.max(2, 3 * (view.scale || 1));
+      ctx.strokeRect(2, 2, view.w - 4, view.h - 4);
+    } else {
+      const g = ctx.createRadialGradient(view.w / 2, view.h / 2,
+        Math.min(view.w, view.h) * 0.38, view.w / 2, view.h / 2,
+        Math.max(view.w, view.h) * 0.72);
+      g.addColorStop(0, 'rgba(140,30,16,0)');
+      g.addColorStop(1, `rgba(140,30,16,${0.34 * state.hurtFlash})`);
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, view.w, view.h);
+    }
   }
   drawVignette(ctx, view, state.settings.reduceFlash);
   drawHud(ctx, state, view, clock);
@@ -1167,11 +1344,15 @@ function handleAction(id) {
   }
   else if (id.startsWith('tool-')) useTool(id.slice(5));
   else if (id.startsWith('level-')) startLevel(Number(id.slice(6)));
-  else if (id === 'resume') state.mode = 'playing';
+  else if (id === 'pause' && state.mode === 'playing') {
+    state.mode = 'paused'; state.pauseAge = 0; state.focusId = 'resume';
+  }
+  else if (id === 'resume') { state.mode = 'playing'; state.focusId = null; }
   else if (id === 'restart' || id === 'replay') restartCurrent();
   else if (id === 'levels') {
     state.titlePage = floorForNight(state.level.index + 1).index;
     startLevel(state.level.index, 'title');
+    state.focusId = 'play';
   }
   else if (id === 'next') {
     if (state.runMode === 'daily' ||
@@ -1179,17 +1360,35 @@ function handleAction(id) {
         (state.runMode === 'nights' && state.level.index >= LEVELS.length - 1)) {
       state.titlePage = floorForNight(state.level.index + 1).index;
       startLevel(state.level.index, 'title');
+      state.focusId = 'play';
     } else if (state.runMode === 'endless') {
       startEndless(state.endlessDepth + 1, state.endlessScore, state.endlessSeed);
     } else if (state.runMode === 'trial' && state.trialStage < 3) {
       startTrial(state.trialStage + 1, state.trialTotal, state.trialSeed);
     } else startLevel(Math.min(state.level.index + 1, LEVELS.length - 1));
   }
-  else if (id === 'toggle-shake') state.settings.reduceShake = !state.settings.reduceShake;
-  else if (id === 'toggle-flash') state.settings.reduceFlash = !state.settings.reduceFlash;
-  else if (id === 'toggle-mute') {
-    state.settings.muted = !state.settings.muted;
-    audio.setMuted(state.settings.muted);
+  else if (id === 'toggle-shake') {
+    state.settings.reduceShake = !state.settings.reduceShake;
+    comfortChosen.shake = true;
+    syncComfort(); saveProgress();
+    announce(`Screen shake ${state.settings.reduceShake ? 'reduced' : 'on'}.`);
+  } else if (id === 'toggle-flash') {
+    state.settings.reduceFlash = !state.settings.reduceFlash;
+    comfortChosen.flash = true;
+    syncComfort(); saveProgress();
+    announce(`Flash effects ${state.settings.reduceFlash ? 'reduced' : 'on'}.`);
+  } else if (id === 'toggle-mute') {
+    // One comfort button cycles volume, then off, then back —
+    // keyboard +/- does the same in finer steps, M mutes outright.
+    if (state.settings.muted) {
+      state.settings.muted = false;
+      state.settings.volume = 0.8;
+    } else if (state.settings.volume > 0.65) state.settings.volume = 0.45;
+    else if (state.settings.volume > 0.3) state.settings.volume = 0.2;
+    else state.settings.muted = true;
+    syncComfort(); saveProgress();
+    announce(state.settings.muted ? 'Sound off.'
+      : `Sound at ${Math.round(state.settings.volume * 100)} percent.`);
   }
 }
 
@@ -1218,6 +1417,7 @@ canvas.addEventListener('pointerdown', (event) => {
   for (const zone of state.hitZones) {
     if (event.clientX >= zone.x && event.clientX <= zone.x + zone.w &&
         event.clientY >= zone.y && event.clientY <= zone.y + zone.h) {
+      state.focusId = zone.id;
       handleAction(zone.id);
       return;
     }
@@ -1243,7 +1443,43 @@ const MOVE_KEYS = {
 addEventListener('keydown', (event) => {
   const key = event.key.toLowerCase();
   audio.unlock();
+  // OS key-repeat must not re-fire one-shot actions: holding M used
+  // to flip mute at repeat rate, holding Enter skipped nights, a
+  // held tool key re-spent its charge when the effect expired.
+  // Movement, beam keys, Tab and volume keep their repeat.
+  if (event.repeat && !MOVE_KEYS[key] &&
+      !['q', 'e', 'tab', '+', '=', '-', '_'].includes(key)) return;
   if (key === 'q' || key === 'e') state.keys.add(key);
+  if (key === 'tab') {
+    // Keyboard focus cycles the same hit zones the mouse uses;
+    // Enter/Space activates the focused zone (ring drawn in hud.js).
+    event.preventDefault();
+    const ids = [...new Set(state.hitZones.map((z) => z.id))];
+    if (ids.length) {
+      const at = ids.indexOf(state.focusId);
+      const stepDir = event.shiftKey ? -1 : 1;
+      state.focusId = ids[(at + stepDir + ids.length) % ids.length];
+      audio.uiClick();
+    }
+    return;
+  }
+  if ((key === 'enter' || key === ' ') && state.focusId &&
+      state.hitZones.some((z) => z.id === state.focusId) &&
+      !(state.mode === 'playing' && key === ' ' && !state.focusId.startsWith('tool-'))) {
+    event.preventDefault();
+    handleAction(state.focusId);
+    return;
+  }
+  if (key === '+' || key === '=' || key === '-' || key === '_') {
+    const delta = (key === '+' || key === '=') ? 0.1 : -0.1;
+    state.settings.volume = clamp(
+      Math.round((state.settings.volume + delta) * 10) / 10, 0, 1);
+    state.settings.muted = state.settings.volume <= 0;
+    syncComfort(); saveProgress();
+    announce(state.settings.muted ? 'Sound off.'
+      : `Sound at ${Math.round(state.settings.volume * 100)} percent.`);
+    return;
+  }
   if (MOVE_KEYS[key] && state.mode === 'playing') {
     event.preventDefault();
     // Holding a direction chains strides cell to cell; a tap mid-stride is
@@ -1257,11 +1493,27 @@ addEventListener('keydown', (event) => {
   } else if (toolByKey(key) && state.mode === 'playing') useTool(toolByKey(key).id);
   else if (key === 'u') undo();
   else if (key === 'r' && state.mode !== 'title') restartCurrent();
-  else if (key === 'm') handleAction('toggle-mute');
+  else if (key === 'm') {
+    state.settings.muted = !state.settings.muted;
+    if (!state.settings.muted && state.settings.volume <= 0) {
+      state.settings.volume = 0.8; // unmuting into silence helps no one
+    }
+    syncComfort(); saveProgress();
+    announce(state.settings.muted ? 'Sound off.' : 'Sound on.');
+  }
+  else if (key === 'p') {
+    if (state.mode === 'playing') {
+      state.mode = 'paused'; state.pauseAge = 0; state.focusId = 'resume';
+    } else if (state.mode === 'paused') { state.mode = 'playing'; state.focusId = null; }
+  }
   else if (key === 'escape') {
-    if (state.mode === 'playing') { state.mode = 'paused'; state.pauseAge = 0; }
-    else if (state.mode === 'paused') state.mode = 'playing';
-    else if (state.mode === 'complete') { startLevel(state.level.index, 'title'); }
+    if (state.mode === 'playing') {
+      state.mode = 'paused'; state.pauseAge = 0; state.focusId = 'resume';
+    } else if (state.mode === 'paused') { state.mode = 'playing'; state.focusId = null; }
+    else if (state.mode === 'complete') {
+      state.titlePage = floorForNight(state.level.index + 1).index;
+      startLevel(state.level.index, 'title'); state.focusId = 'play';
+    }
   } else if (state.mode === 'title' && (key === 'arrowleft' || key === 'arrowright')) {
     state.titlePage = clamp(state.titlePage + (key === 'arrowright' ? 1 : -1), 0, 11);
     audio.uiClick();
@@ -1281,6 +1533,8 @@ addEventListener('keyup', (event) => {
 addEventListener('blur', () => {
   state.keys.clear();
   state.heldMoves = [];
+  state.mouse.down = false;
+  state.hoverId = null;
 });
 
 // ---- Photo mode and test hooks ------------------------------------------
@@ -1314,15 +1568,19 @@ function applyPhotoMode() {
     const beamDeg = Number(params.get('beam'));
     if (Number.isFinite(beamDeg)) state.beamAngle = state.beamTarget = beamDeg * Math.PI / 180;
   }
-  state.steps = Number(params.get('steps') || 0);
-  state.time = Number(params.get('time') || 0);
+  const numParam = (name, fallback = 0) => {
+    const v = Number(params.get(name));
+    return Number.isFinite(v) ? v : fallback;
+  };
+  state.steps = Math.max(0, Math.floor(numParam('steps')));
+  state.time = Math.max(0, numParam('time'));
   state.wardenTime = state.time;
   for (const id of Object.keys(state.toolFx)) {
-    if (params.has(id)) state.toolFx[id] = Number(params.get(id));
+    if (params.has(id)) state.toolFx[id] = Math.max(0, numParam(id));
   }
   if (params.has('anchor')) {
-    const ax = params.has('anchorx') ? Number(params.get('anchorx')) : px;
-    const ay = params.has('anchory') ? Number(params.get('anchory')) : py;
+    const ax = params.has('anchorx') ? clamp(Math.round(numParam('anchorx', px)), 0, state.level.w - 1) : px;
+    const ay = params.has('anchory') ? clamp(Math.round(numParam('anchory', py)), 0, state.level.h - 1) : py;
     state.anchor = { x: ax, y: ay };
     state.checkpoint = { x: ax, y: ay };
   }
@@ -1334,7 +1592,7 @@ function applyPhotoMode() {
   state.residualMax = state.level.residual + oilWanted * 1.4;
   // Chart what a keeper who walked here would have seen: around the start,
   // along the spine toward the keeper, and around the keeper now.
-  const chartRadius = Number(params.get('chart') || 2.6);
+  const chartRadius = clamp(numParam('chart', 2.6), 0, 12);
   exploreAround(state.level.start.x, state.level.start.y, chartRadius);
   const stepsAlong = Math.max(state.steps, 6);
   for (let i = 0; i <= stepsAlong; i++) {
@@ -1384,10 +1642,10 @@ function applyPhotoMode() {
     state.progress.lamps = LEVELS.map((_, i) => (i % 3) + 1);
   }
   if (params.has('urgent')) state.urgent = true;
-  clock = Number(params.get('t') || 7.3);
+  clock = numParam('t', 7.3);
   updateBeam();
   // Residual trails behind the beam, as if it just swept here.
-  const sweep = Number(params.get('sweep') || 0) * Math.PI / 180;
+  const sweep = numParam('sweep') * Math.PI / 180;
   if (sweep !== 0) {
     const saved = state.beamAngle;
     state.beamAngle = saved - sweep;
@@ -1396,6 +1654,7 @@ function applyPhotoMode() {
     updateBeam();
   }
   updateLampPreview();
+  updateDecision(); // price the road from where the keeper stands
   if (params.has('complete')) {
     state.mode = 'complete';
     state.completeAge = 2.2;
@@ -1404,6 +1663,7 @@ function applyPhotoMode() {
     if (state.time <= state.level.par) lamps++;
     state.earnedLamps = lamps;
   }
+  state.focusId = null;
   state.photoFrozen = true;
 }
 
@@ -1439,6 +1699,7 @@ window.render_game_to_text = () => JSON.stringify({
     return { x: Math.round(g.x * 10) / 10, y: Math.round(g.y * 10) / 10 };
   }),
   caught: state.caught,
+  comfort: { ...state.settings },
 });
 
 window.advanceTime = (ms) => {
@@ -1451,10 +1712,12 @@ window.advanceTime = (ms) => {
 // Exposed for headless logic tests (not used by the game itself).
 window.__lanternfall = {
   state, startLevel, startDaily, startEndless, startTrial, useTool,
-  tryMove, undo, cellWalkable, step, guardianAt, LEVELS, TOOLS, activate: handleAction,
+  tryMove, undo, cellWalkable, step, draw, guardianAt, LEVELS, TOOLS, activate: handleAction,
+  comfortScale, JUICE,
   project: (x, y, z) => project(view, x, y, z),
 };
 
 startLevel(0, 'title');
+state.focusId = 'play';
 applyPhotoMode();
 requestAnimationFrame(frame);
