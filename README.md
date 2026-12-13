@@ -1,13 +1,20 @@
-# Lanternfall Harbor — a maze where the road is light
+# Lanternfall Harbor — turn the lighthouse beam to lay the road, walk it before the light dies
 
 [![make.fun bounty](https://make.fun/badge/best-maze-game-20261212-1200.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
 [![rank](https://make.fun/badge/best-maze-game-20261212-1200/xiaorong24sm/makefun-lanternfall-harbor/rank.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
 [![reward](https://make.fun/badge/best-maze-game-20261212-1200/xiaorong24sm/makefun-lanternfall-harbor/reward.svg)](https://make.fun/bounty/best-maze-game-20261212-1200)
 
-**A maze where the road is light.** You are the night keeper of a fog-bound
-harbour. The fog-water only holds your weight while the lighthouse beam is
-on it: turn the beam to crystallise a bridge, walk it before the afterglow
-dies, and reach the vermilion exit gate.
+**Turn the lighthouse beam to lay the road, then walk it before the light
+dies.** You are the night keeper of a fog-bound harbour: fog-water only
+holds your weight while the beam is on it, so you crystallise bridges out
+of light, cross on their fading afterglow, dodge the red warden patrolling
+the road, and reach the vermilion EXIT gate.
+
+**18 nights · 20x13 mazes · 8 warden patrols · mirrors, prisms,
+sail-shadow, fog banks, tide gates and storm · 54 lamps to earn**
+(finish, gather every oil flask, beat par). Every run is timed,
+step-counted and charted on a harbour map that fills as you walk, with
+your gold route drawn across it.
 
 Entered in the make.fun bounty
 [Make the best maze game](https://make.fun/bounty/best-maze-game-20261212-1200).
@@ -23,6 +30,10 @@ Entered in the make.fun bounty
 - Bridges keep a fading **afterglow** for a few seconds after the beam
   leaves. If the road melts under you, you splash back to the last lamp
   with a +5s penalty.
+- On eight nights a **red warden patrols** a stretch of the main road
+  (dashed red beat, WARDEN tag). He never leaves his beat and never
+  blocks it for good — time the gap, or be marched back to the last
+  lamp with the same +5s penalty.
 - **Oil flasks** lengthen the afterglow. **Mirrors** fold the beam around
   corners, a **prism** forks it in two, **sails and rooftops** cut it with
   shadow, **fog banks** drink it and shorten its reach, and **tide gates**
@@ -51,7 +62,7 @@ The game is a static site with no build step and no network requests:
 serve `game/` with any static file server and open `index.html` in a
 desktop browser, or just open the file. Everything — isometric harbour,
 lighthouse, boats, beam, rain, harbour audio — is procedural Canvas 2D and
-WebAudio in `game/src/`, split by job:
+WebAudio in `game/src/`, split by job (guardian, chart and tools included):
 
 | File | Job |
 | --- | --- |
@@ -59,7 +70,8 @@ WebAudio in `game/src/`, split by job:
 | `game/src/levels.js` | the eighteen hand-built nights and their validation |
 | `game/src/beam.js` | cone ray-marching: mirrors, prism, shadow, fog |
 | `game/src/render-world.js` | isometric diorama: lighthouse, houses, boats |
-| `game/src/hud.js` | keeper's log, harbour chart, title/pause/rating |
+| `game/src/guardian.js` | warden patrols: beats, timing, catch rule |
+| `game/src/hud.js` | objective banner, stat bricks, tools row, harbour chart, title/pause/rating |
 | `game/src/render-fx.js` | particles, beam-lit rain, grain and vignette |
 | `game/src/audio.js` | synthesised score (pad, bass, melody; calm/storm/dawn moods), surf, foghorn, chimes, victory bells |
 | `game/src/prng.js` | seeded randomness and easing |
