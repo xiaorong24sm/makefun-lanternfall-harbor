@@ -23,7 +23,7 @@ export const GUARDIAN_PATROLS = {
   12: [{ from: [13, 5], to: [16, 5], phase: 0.5 }],  // Rooftop Crossing
   14: [{ from: [13, 5], to: [16, 5], phase: 0.15 }], // Storm Night
   15: [{ from: [13, 5], to: [16, 5], phase: 0.45 }], // The Oilkeeper's Round
-  17: [{ from: [11, 5], to: [13, 5], phase: 0.3 }],  // Dawn Watch
+  17: [{ from: [12, 5], to: [14, 5], phase: 0.3 }],  // Dawn Watch (clear of the tide gate at x=11)
 };
 
 export const GUARDIAN_NIGHTS = Object.keys(GUARDIAN_PATROLS).length;

@@ -16,7 +16,7 @@ import { decisionPreview } from './decision.js';
 import { traceBeam } from './beam.js';
 import { makeView, drawWorld, makeDecor, unproject, project } from './render-world.js';
 import { drawHud, formatTime } from './hud.js';
-import { Particles, Popups, drawRain, drawFinish } from './render-fx.js';
+import { Particles, Popups, drawRain, drawFinish, drawVignette } from './render-fx.js';
 import { HarbourAudio } from './audio.js';
 import { guardiansForLevel, guardianAt, guardianCatches } from './guardian.js';
 import { clamp, lerp, angleDelta } from './prng.js';
@@ -31,18 +31,42 @@ const params = new URLSearchParams(location.search);
 
 const SAVE_KEY = 'lanternfall-harbor-v1';
 function loadProgress() {
+  // Sanitise every field: a hand-edited or half-written save must never
+  // lock the title screen or crash completion. Bad values fall back to
+  // fresh-progress defaults, good values survive untouched.
+  const num = (v, lo, hi) =>
+    (Number.isFinite(v) ? clamp(v, lo, hi) : lo);
   try {
     const raw = localStorage.getItem(SAVE_KEY);
     if (raw) {
       const data = JSON.parse(raw);
-      return {
-        unlocked: clamp(data.unlocked || 0, 0, LEVELS.length - 1),
-        lamps: Array.isArray(data.lamps) ? data.lamps : [],
-        best: data.best || {},
-        daily: data.daily || {},
-        endlessBest: data.endlessBest || 0,
-        trialBest: data.trialBest || 0,
-      };
+      if (data && typeof data === 'object' && !Array.isArray(data)) {
+        const lamps = Array.isArray(data.lamps)
+          ? data.lamps.slice(0, LEVELS.length)
+              .map((v) => Math.round(num(v, 0, 3)))
+          : [];
+        const best = {};
+        if (data.best && typeof data.best === 'object' && !Array.isArray(data.best)) {
+          for (const [k, v] of Object.entries(data.best)) {
+            if (Number.isFinite(v) && v >= 0) best[k] = v;
+          }
+        }
+        const daily = {};
+        if (data.daily && typeof data.daily === 'object' && !Array.isArray(data.daily)) {
+          for (const [k, v] of Object.entries(data.daily)) {
+            if (v && typeof v === 'object') {
+              daily[k] = { lamps: Math.round(num(v.lamps, 0, 3)),
+                time: num(v.time, 0, 86400) };
+            }
+          }
+        }
+        return {
+          unlocked: Math.round(num(data.unlocked, 0, LEVELS.length - 1)),
+          lamps, best, daily,
+          endlessBest: Math.round(num(data.endlessBest, 0, 1e9)),
+          trialBest: num(data.trialBest, 0, 86400),
+        };
+      }
     }
   } catch { /* private mode: play without saving */ }
   return { unlocked: 0, lamps: [], best: {}, daily: {}, endlessBest: 0, trialBest: 0 };
@@ -124,6 +148,7 @@ const state = {
   decision: null,       // shortest-road preview from the keeper's cell
   decisionCell: '',
   catchGrace: 0,        // seconds of grace after a catch / splash
+  pauseAge: 0,          // seconds the pause panel has been up (enter ease)
   undoStack: [],
   fogBlobs: [],
   teachFade: 0,
@@ -156,7 +181,7 @@ let view = makeView(1280, 720, state.level);
 let clock = 0;
 
 function resize() {
-  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
   canvas.width = Math.round(innerWidth * dpr);
   canvas.height = Math.round(innerHeight * dpr);
   canvas.style.width = `${innerWidth}px`;
@@ -328,6 +353,12 @@ function updateDecision() {
 }
 
 function beginLevel(level, mode = 'playing') {
+  // A direction held through the previous harbour must not walk the
+  // keeper in this one before a fresh press.
+  state.heldMoves = [];
+  state.keys.clear();
+  state.mouse.down = false;
+  state.pauseAge = 0;
   state.level = level;
   state.decor = makeDecor(state.level);
   state.mode = mode;
@@ -399,6 +430,9 @@ function snapshot() {
     checkpoint: { ...state.checkpoint },
     routeLength: state.route.length,
     tools: { ...state.tools },
+    toolFx: { ...state.toolFx },
+    explored: [...state.explored],
+    residual: new Map(state.residual),
     anchor: state.anchor ? { ...state.anchor } : null,
     portalCooldown: state.portalCooldown,
   };
@@ -501,7 +535,8 @@ function tryMove(dx, dy, chained = false) {
     state.landFx.oil = true;
   }
   updateLampPreview();
-  if (ch === 'X') completeLevel();
+  // Completion waits for arrival (arriveKeeper): the stride onto the
+  // gate is part of the run, and its time counts.
   return true;
 }
 
@@ -538,6 +573,11 @@ function footfall(which) {
 function arriveKeeper() {
   const fx = state.landFx;
   state.landFx = null;
+  if (cellAt(state.level, state.keeper.x, state.keeper.y) === 'X' &&
+      state.mode === 'playing') {
+    completeLevel();
+    return false;
+  }
   // Portal rings: arriving on one twin sends you to the other, with a
   // cooldown so the far ring does not bounce you straight back.
   const here = cellAt(state.level, state.keeper.x, state.keeper.y);
@@ -563,12 +603,14 @@ function arriveKeeper() {
     popups.add(dest.x + 0.5, dest.y + 0.5, 'through the violet ring', '#DCC8FF');
     audio.prismShimmer();
     announce('Through the violet portal ring to its twin across the harbour.');
+    return true; // teleported: caller stops the chain here
   }
-  if (!fx || !fx.oil) return;
+  if (!fx || !fx.oil) return false;
   audio.oilPickup();
   particles.spawn(fx.x + 0.5, fx.y + 0.5, 0.7, { count: 16, color: '#E8B95C', speed: 1.5, life: 0.8, size: 2.6 });
   popups.add(fx.x + 0.5, fx.y + 0.5, '+ oil · afterglow grows');
   state.keeperSquashVel += 0.5;
+  return false;
 }
 
 // Advance the walk by dt (frame-rate independent; leftover time after
@@ -593,8 +635,14 @@ function updateKeeperMove(dt) {
     state.moveAnim = 0;
     state.keeper.rx = state.keeper.x;
     state.keeper.ry = state.keeper.y;
-    arriveKeeper();
+    const teleported = arriveKeeper();
     if (state.mode !== 'playing') { state.bufferedMove = null; break; }
+    if (teleported) {
+      // Arriving through a ring needs a fresh press: a held or buffered
+      // direction must not walk the keeper off the far pad blind.
+      state.bufferedMove = null;
+      break;
+    }
     if (state.pendingUndo) {
       state.pendingUndo = false;
       undo();
@@ -673,6 +721,9 @@ function undo() {
   state.residualMax = snap.residualMax;
   state.checkpoint = snap.checkpoint;
   if (snap.tools) state.tools = { ...snap.tools };
+  if (snap.toolFx) state.toolFx = { ...snap.toolFx };
+  if (snap.explored) state.explored = new Set(snap.explored);
+  if (snap.residual) state.residual = new Map(snap.residual);
   state.anchor = snap.anchor || null;
   state.portalCooldown = snap.portalCooldown || 0;
   if (snap.routeLength) state.route.length = snap.routeLength;
@@ -749,10 +800,31 @@ function useTool(id) {
     popups.add(kx + 0.5, ky + 0.5, text);
     announce(text);
   };
+  const refuse = (text) => {
+    popups.add(kx + 0.5, ky + 0.5, text, '#BFD8D4');
+    return false;
+  };
+  // A charge is only spent when the tool can actually do its work:
+  // no decoy without wardens, no wedge without gates, no re-firing a
+  // timed effect that is already burning, no oil past the cap.
+  if (['prism', 'bell', 'wedge', 'decoy', 'boots'].includes(id) &&
+      state.toolFx[id] > 0) return refuse(`${tool.name.toLowerCase()} already burning`);
+  if (id === 'decoy' && !state.guardians.length) return refuse('no wardens to fool');
+  if (id === 'wedge' && !state.level.cells.includes('G')) return refuse('no tide gates here');
+  if (id === 'bell' && !state.level.drift && !state.level.cells.includes('F')) {
+    return refuse('no fog to ring away');
+  }
+  if (id === 'oil' && state.residualMax >= 12) return refuse('afterglow already full');
+  if (id === 'flare' && state.explored.size >= state.level.w * state.level.h) {
+    return refuse('harbour already charted');
+  }
   if (id === 'anchor') {
-    if (!SOLID.has(cellAt(state.level, kx, ky))) {
-      popups.add(kx + 0.5, ky + 0.5, 'anchor needs stone', '#BFD8D4');
-      return false;
+    if (state.moveAnim > 0) return refuse('anchor when you land');
+    const here = cellAt(state.level, kx, ky);
+    if (here === 'T' || here === 'U') return refuse('anchor needs stone, not a ring');
+    if (!SOLID.has(here)) return refuse('anchor needs stone');
+    if (state.anchor && state.anchor.x === kx && state.anchor.y === ky) {
+      return refuse('anchor already here');
     }
     state.anchor = { x: kx, y: ky };
     state.checkpoint = { x: kx, y: ky };
@@ -847,11 +919,22 @@ function completeLevel() {
 // One fixed simulation step. advanceTime() drives this directly for tests;
 // the animation loop feeds it real frame time in small slices.
 function step(dt) {
+  if (state.mode === 'paused') {
+    // Paused means paused: no residual decay, no beam drift, no stride
+    // finishing, no warden creep. Only the panel's enter ease runs.
+    state.pauseAge += dt;
+    return;
+  }
   clock += dt;
   state.transitionAge += dt;
   if (state.toolFlash) {
     state.toolFlash.age += dt;
     if (state.toolFlash.age > 0.9) state.toolFlash = null;
+  }
+  if (state.hitStop > 0) {
+    state.hitStop -= dt;
+    particles.update(dt * 0.25);
+    return;
   }
   if (state.mode === 'playing') {
     if (state.decisionCell !== `${state.keeper.x},${state.keeper.y},${state.oil}`) {
@@ -864,11 +947,6 @@ function step(dt) {
     state.portalCooldown = Math.max(0, state.portalCooldown - dt);
   }
   state.crystalliseCooldown = Math.max(0, state.crystalliseCooldown - dt);
-  if (state.hitStop > 0) {
-    state.hitStop -= dt;
-    particles.update(dt * 0.25);
-    return;
-  }
   // Beam inertia: the lens is heavy, so the angle springs toward its target
   // with a little overshoot rather than snapping.
   const delta = angleDelta(state.beamAngle, state.beamTarget);
@@ -1008,6 +1086,8 @@ function step(dt) {
 function draw() {
   const dpr = view.dpr || 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  if ('imageSmoothingQuality' in ctx) ctx.imageSmoothingQuality = 'high';
   // Trauma-squared camera shake: moves the camera, never the simulation.
   const shakeAmp = state.settings.reduceShake ? 0.25 : 1;
   const shake = state.trauma * state.trauma * 13 * shakeAmp;
@@ -1024,6 +1104,7 @@ function draw() {
     ctx.fillStyle = `rgba(246,231,168,${state.flash * 0.35})`;
     ctx.fillRect(0, 0, view.w, view.h);
   }
+  drawVignette(ctx, view, state.settings.reduceFlash);
   drawHud(ctx, state, view, clock);
   drawFinish(ctx, view, state.settings.reduceFlash);
   // Harbour transition: fog banks sweep off the water in layers while
@@ -1093,12 +1174,16 @@ function handleAction(id) {
     startLevel(state.level.index, 'title');
   }
   else if (id === 'next') {
-    if (state.runMode === 'endless') {
+    if (state.runMode === 'daily' ||
+        (state.runMode === 'trial' && state.trialStage >= 3) ||
+        (state.runMode === 'nights' && state.level.index >= LEVELS.length - 1)) {
+      state.titlePage = floorForNight(state.level.index + 1).index;
+      startLevel(state.level.index, 'title');
+    } else if (state.runMode === 'endless') {
       startEndless(state.endlessDepth + 1, state.endlessScore, state.endlessSeed);
     } else if (state.runMode === 'trial' && state.trialStage < 3) {
       startTrial(state.trialStage + 1, state.trialTotal, state.trialSeed);
-    } else if (state.runMode === 'daily') startLevel(0, 'title');
-    else startLevel(Math.min(state.level.index + 1, LEVELS.length - 1));
+    } else startLevel(Math.min(state.level.index + 1, LEVELS.length - 1));
   }
   else if (id === 'toggle-shake') state.settings.reduceShake = !state.settings.reduceShake;
   else if (id === 'toggle-flash') state.settings.reduceFlash = !state.settings.reduceFlash;
@@ -1174,7 +1259,7 @@ addEventListener('keydown', (event) => {
   else if (key === 'r' && state.mode !== 'title') restartCurrent();
   else if (key === 'm') handleAction('toggle-mute');
   else if (key === 'escape') {
-    if (state.mode === 'playing') state.mode = 'paused';
+    if (state.mode === 'playing') { state.mode = 'paused'; state.pauseAge = 0; }
     else if (state.mode === 'paused') state.mode = 'playing';
     else if (state.mode === 'complete') { startLevel(state.level.index, 'title'); }
   } else if (state.mode === 'title' && (key === 'arrowleft' || key === 'arrowright')) {
@@ -1214,15 +1299,20 @@ function applyPhotoMode() {
     startTrial(Number(params.get('stage') || 2), Number(params.get('total') || 0), 'photo');
   } else startLevel(levelIndex, 'playing');
   state.transitionAge = 9;
-  const px = params.has('px') ? Number(params.get('px')) : state.keeper.x;
-  const py = params.has('py') ? Number(params.get('py')) : state.keeper.y;
+  const px = params.has('px')
+    ? clamp(Math.round(Number(params.get('px')) || 0), 0, state.level.w - 1)
+    : state.keeper.x;
+  const py = params.has('py')
+    ? clamp(Math.round(Number(params.get('py')) || 0), 0, state.level.h - 1)
+    : state.keeper.y;
   state.keeper.x = state.keeper.rx = px;
   state.keeper.y = state.keeper.ry = py;
   state.keeper.face = 1;
   state.keeper.faceBlend = 1;
   state.checkpoint = { x: px, y: py };
   if (params.has('beam')) {
-    state.beamAngle = state.beamTarget = Number(params.get('beam')) * Math.PI / 180;
+    const beamDeg = Number(params.get('beam'));
+    if (Number.isFinite(beamDeg)) state.beamAngle = state.beamTarget = beamDeg * Math.PI / 180;
   }
   state.steps = Number(params.get('steps') || 0);
   state.time = Number(params.get('time') || 0);

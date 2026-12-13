@@ -7,7 +7,7 @@
 
 import { cellAt, SOLID, BRIDGE } from './levels.js';
 
-const cellKey = (x, y) => y * 20 + x;
+const cellKey = (level, x, y) => y * level.w + x;
 const walkable = (level, x, y) => {
   const ch = cellAt(level, x, y);
   return SOLID.has(ch) || BRIDGE.has(ch);
@@ -23,31 +23,36 @@ export function moveTransition(level, x, y, dx, dy, usePortal = true) {
     cells.push([cx, cy]);
   }
   const here = cellAt(level, cx, cy);
+  let teleported = false;
   if (usePortal && (here === 'T' || here === 'U') &&
       level.portals && level.portals.T && level.portals.U) {
     const dest = here === 'T' ? level.portals.U : level.portals.T;
     cells.push([dest.x, dest.y]);
     cx = dest.x; cy = dest.y;
+    teleported = true;
   }
-  return { dir: [dx, dy], cells, to: [cx, cy], cost: cells.length };
+  // The ring jump itself is free: stepping onto the pad is the step,
+  // arriving at its twin costs nothing (matching tryMove/arriveKeeper).
+  return { dir: [dx, dy], cells, to: [cx, cy],
+    cost: cells.length - (teleported ? 1 : 0) };
 }
 
 function dijkstra(level, from, usePortal = true) {
-  const dist = new Map([[cellKey(from.x, from.y), 0]]);
+  const dist = new Map([[cellKey(level, from.x, from.y), 0]]);
   const prev = new Map();
   const queue = [[0, from.x, from.y]];
   while (queue.length) {
     queue.sort((a, b) => a[0] - b[0]);
     const [d, x, y] = queue.shift();
-    if (d > (dist.get(cellKey(x, y)) ?? Infinity)) continue;
+    if (d > (dist.get(cellKey(level, x, y)) ?? Infinity)) continue;
     for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
       const trans = moveTransition(level, x, y, dx, dy, usePortal);
       if (!trans) continue;
       const nd = d + trans.cost;
-      const k = cellKey(trans.to[0], trans.to[1]);
+      const k = cellKey(level, trans.to[0], trans.to[1]);
       if (nd < (dist.get(k) ?? Infinity)) {
         dist.set(k, nd);
-        prev.set(k, { from: cellKey(x, y), trans });
+        prev.set(k, { from: cellKey(level, x, y), trans });
         queue.push([nd, trans.to[0], trans.to[1]]);
       }
     }
@@ -60,7 +65,7 @@ const DIR_LABELS = { '1,0': 'EAST', '-1,0': 'WEST', '0,1': 'SOUTH', '0,-1': 'NOR
 // Full decision snapshot from the keeper's cell.
 export function decisionPreview(level, keeper, oilLeft = 0) {
   const { dist, prev } = dijkstra(level, keeper, true);
-  const exitKey = cellKey(level.exit.x, level.exit.y);
+  const exitKey = cellKey(level, level.exit.x, level.exit.y);
   const steps = dist.has(exitKey) ? dist.get(exitKey) : -1;
   const path = [];
   if (steps >= 0) {
@@ -78,7 +83,7 @@ export function decisionPreview(level, keeper, oilLeft = 0) {
   for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
     const trans = moveTransition(level, keeper.x, keeper.y, dx, dy, true);
     if (!trans) continue;
-    const rest = dist.get(cellKey(trans.to[0], trans.to[1]));
+    const rest = dist.get(cellKey(level, trans.to[0], trans.to[1]));
     // dist is from keeper, so recompute remaining via a fresh run only
     // when needed: total = cost + distFromLanding. Landing dist in the
     // keeper-rooted tree is not the remainder, so price by path length

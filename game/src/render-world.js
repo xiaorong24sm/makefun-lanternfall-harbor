@@ -192,7 +192,7 @@ function drawSkyAndSea(ctx, state, view, t) {
     const mx = w * 0.905;
     const my = h * 0.26;
     const glow = ctx.createRadialGradient(mx, my, 4, mx, my, 90 * view.scale);
-    glow.addColorStop(0, 'rgba(240,240,220,0.35)');
+    glow.addColorStop(0, 'rgba(240,240,220,0.20)');
     glow.addColorStop(1, 'rgba(240,240,220,0)');
     ctx.fillStyle = glow;
     ctx.fillRect(mx - 100 * view.scale, my - 100 * view.scale, 200 * view.scale, 200 * view.scale);
@@ -211,8 +211,12 @@ function drawSkyAndSea(ctx, state, view, t) {
     ctx.fillRect(0, 0, w, h);
   }
 
-  // Distant headlands: two fog-layered silhouettes.
-  ctx.fillStyle = dawn ? 'rgba(46,58,78,0.75)' : 'rgba(16,38,54,0.9)';
+  // Three depth layers, atmospheric perspective throughout: the far
+  // headland is lifted toward the fog colour (pale, low contrast), the
+  // near headland sits darker, and the board itself (drawn later) keeps
+  // full contrast — distance reads as air, not just overlap.
+  const fogRgb = pal.fog;
+  ctx.fillStyle = dawn ? 'rgba(120,110,118,0.55)' : `rgba(${fogRgb},0.34)`;
   ctx.beginPath();
   ctx.moveTo(0, h * 0.40);
   ctx.quadraticCurveTo(w * 0.16, h * 0.26, w * 0.34, h * 0.38);
@@ -220,13 +224,29 @@ function drawSkyAndSea(ctx, state, view, t) {
   ctx.quadraticCurveTo(w * 0.86, h * 0.28, w, h * 0.38);
   ctx.lineTo(w, h * 0.46); ctx.lineTo(0, h * 0.46);
   ctx.closePath(); ctx.fill();
-  ctx.fillStyle = dawn ? 'rgba(36,48,66,0.85)' : 'rgba(11,29,44,0.95)';
+  ctx.fillStyle = dawn ? 'rgba(70,72,92,0.72)' : `rgba(${fogRgb},0.20)`;
   ctx.beginPath();
   ctx.moveTo(0, h * 0.47);
   ctx.quadraticCurveTo(w * 0.22, h * 0.36, w * 0.44, h * 0.46);
   ctx.quadraticCurveTo(w * 0.66, h * 0.38, w * 0.88, h * 0.47);
   ctx.lineTo(w, h * 0.52); ctx.lineTo(0, h * 0.52);
   ctx.closePath(); ctx.fill();
+
+  // Fog sheet between the far shore and the board: the middle layer.
+  {
+    const mist = ctx.createLinearGradient(0, h * 0.34, 0, h * 0.58);
+    mist.addColorStop(0, `rgba(${fogRgb},0)`);
+    mist.addColorStop(0.55, `rgba(${fogRgb},${dawn ? 0.20 : 0.16})`);
+    mist.addColorStop(1, `rgba(${fogRgb},0)`);
+    ctx.fillStyle = mist;
+    ctx.fillRect(0, h * 0.34, w, h * 0.24);
+    // Foreground water falls darker toward the viewer (near layer).
+    const fg = ctx.createLinearGradient(0, h * 0.62, 0, h);
+    fg.addColorStop(0, 'rgba(2,10,18,0)');
+    fg.addColorStop(1, 'rgba(2,10,18,0.34)');
+    ctx.fillStyle = fg;
+    ctx.fillRect(0, h * 0.62, w, h * 0.38);
+  }
 
   // Moon (or dawn) reflection: a broken column of glints on the water
   // under the light source, widening and dimming toward the viewer.
@@ -573,7 +593,7 @@ function drawTideGate(ctx, state, view, x, y, lit, t) {
   if (open) {
     const c = project(view, x + 0.5, y + 0.5, 16);
     const g = ctx.createRadialGradient(c.x, c.y, 2, c.x, c.y, view.tw * 0.7);
-    g.addColorStop(0, 'rgba(246,231,168,0.30)');
+    g.addColorStop(0, 'rgba(246,231,168,0.14)');
     g.addColorStop(1, 'rgba(246,231,168,0)');
     ctx.fillStyle = g;
     ctx.fillRect(c.x - view.tw * 0.7, c.y - view.tw * 0.7, view.tw * 1.4, view.tw * 1.4);
@@ -598,7 +618,42 @@ function drawLongShadow(ctx, state, view, x, y, height) {
     project(view, x + 0.5 - px + ux * reach, y + 0.5 - py + uy * reach, 1),
     project(view, x + 0.5 + px + ux * reach, y + 0.5 + py + uy * reach, 1),
   ];
-  poly(ctx, pts, 'rgba(4,14,24,0.34)');
+  poly(ctx, pts, 'rgba(3,12,22,0.20)');
+  const inner = pts.map((p, i) => ({
+    x: lerp(p.x, pts[(i + 1) % 4].x, 0.12),
+    y: lerp(p.y, pts[(i + 1) % 4].y, 0.12),
+  }));
+  poly(ctx, inner, 'rgba(3,12,22,0.16)');
+}
+
+// One light source for the whole harbour: the lighthouse lens. Every
+// cast shadow falls away from it along the same rule — direction from
+// lens through the object, length growing with object height — so
+// keeper, warden, houses, sails and gates all agree about the light.
+function castShadow(ctx, state, view, gx, gy, height, radius, alpha = 0.34) {
+  const lh = state.level.lighthouse;
+  const dx = gx - (lh.x + 0.5);
+  const dy = gy - (lh.y + 0.5);
+  // Grid direction projected to screen (isometric axes).
+  let sx = (dx - dy) * view.tw / 2;
+  let sy = (dx + dy) * view.th / 2;
+  const len = Math.hypot(sx, sy) || 1;
+  sx /= len; sy /= len;
+  const s = view.scale;
+  const c = project(view, gx, gy, 1);
+  const reach = height * 0.42 * s;
+  ctx.save();
+  ctx.translate(c.x + sx * reach * 0.55, c.y + sy * reach * 0.55 + 2 * s);
+  ctx.rotate(Math.atan2(sy, sx));
+  ctx.fillStyle = `rgba(3,12,22,${alpha})`;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, radius * s + reach * 0.55, radius * 0.40 * s, 0, 0, 6.283);
+  ctx.fill();
+  ctx.fillStyle = `rgba(3,12,22,${alpha * 0.45})`;
+  ctx.beginPath();
+  ctx.ellipse(reach * 0.35, 0, radius * s + reach * 0.8, radius * 0.30 * s, 0, 0, 6.283);
+  ctx.fill();
+  ctx.restore();
 }
 
 function drawHouse(ctx, state, view, x, y, t) {
@@ -652,7 +707,7 @@ function drawHouse(ctx, state, view, x, y, t) {
     ctx.stroke();
     if (on) {
       const g = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, 22 * s);
-      g.addColorStop(0, 'rgba(246,205,120,0.28)');
+      g.addColorStop(0, 'rgba(246,205,120,0.10)');
       g.addColorStop(1, 'rgba(246,205,120,0)');
       ctx.fillStyle = g;
       ctx.fillRect(p.x - 22 * s, p.y - 22 * s, 44 * s, 44 * s);
@@ -860,6 +915,7 @@ function drawSailBoat(ctx, state, view, x, y, t, decorBoat = null) {
 
 function drawMirror(ctx, state, view, x, y, plate, t) {
   const s = view.scale;
+  castShadow(ctx, state, view, x + 0.5, y + 0.5, 40, 12, 0.30);
   const { lit } = cellLight(state, x, y);
   const base = project(view, x + 0.5, y + 0.5, 6);
   // Stone post on a small rock, brass frame, silvered plate.
@@ -909,6 +965,7 @@ function drawMirror(ctx, state, view, x, y, plate, t) {
 
 function drawPrism(ctx, state, view, x, y, t) {
   const s = view.scale;
+  castShadow(ctx, state, view, x + 0.5, y + 0.5, 42, 12, 0.30);
   const { lit } = cellLight(state, x, y);
   const base = project(view, x + 0.5, y + 0.5, 6);
   poly(ctx, [
@@ -940,7 +997,7 @@ function drawPrism(ctx, state, view, x, y, t) {
   ctx.closePath(); ctx.stroke();
   if (lit > 0.03) {
     const g = ctx.createRadialGradient(c.x, c.y, 2, c.x, c.y, 46 * s);
-    g.addColorStop(0, 'rgba(246,231,168,0.45)');
+    g.addColorStop(0, 'rgba(246,231,168,0.18)');
     g.addColorStop(1, 'rgba(246,231,168,0)');
     ctx.fillStyle = g;
     ctx.fillRect(c.x - 46 * s, c.y - 46 * s, 92 * s, 92 * s);
@@ -972,6 +1029,7 @@ function drawRock(ctx, view, x, y, seed = 7, scaleMul = 1) {
 
 function drawExitGate(ctx, state, view, x, y, t) {
   const s = view.scale;
+  castShadow(ctx, state, view, x + 0.5, y + 0.5, 52, 20, 0.30);
   const { glow } = cellLight(state, x, y);
   const c = project(view, x + 0.5, y + 0.5, 11);
   // A pillar of vermilion-tinged light: the exit is worth finding, and
@@ -1051,6 +1109,7 @@ function entityTag(ctx, x, y, text, colour, s, state) {
 
 function drawCheckpoint(ctx, state, view, x, y, t) {
   const s = view.scale;
+  castShadow(ctx, state, view, x + 0.5, y + 0.5, 34, 8, 0.30);
   const c = project(view, x + 0.5, y + 0.5, 11);
   ctx.strokeStyle = '#2C3A42';
   ctx.lineWidth = 4.6 * s;
@@ -1058,7 +1117,7 @@ function drawCheckpoint(ctx, state, view, x, y, t) {
   ctx.beginPath(); ctx.moveTo(c.x, c.y - 34 * s); ctx.quadraticCurveTo(c.x + 10 * s, c.y - 38 * s, c.x + 13 * s, c.y - 31 * s); ctx.stroke();
   const lampY = c.y - 25 * s;
   const g = ctx.createRadialGradient(c.x + 13 * s, lampY, 1, c.x + 13 * s, lampY, 30 * s);
-  g.addColorStop(0, 'rgba(246,231,168,0.5)');
+  g.addColorStop(0, 'rgba(246,231,168,0.20)');
   g.addColorStop(1, 'rgba(246,231,168,0)');
   ctx.fillStyle = g;
   ctx.fillRect(c.x - 17 * s, lampY - 30 * s, 60 * s, 60 * s);
@@ -1073,10 +1132,11 @@ function drawCheckpoint(ctx, state, view, x, y, t) {
 // pillar. Both twins share the colour so the pair reads at a glance.
 function drawPortal(ctx, state, view, x, y, t) {
   const s = view.scale;
+  castShadow(ctx, state, view, x + 0.5, y + 0.5, 22, 15, 0.28);
   const c = project(view, x + 0.5, y + 0.5, 11);
   const pulse = 0.5 + 0.5 * Math.sin(t * 3.2 + x);
   const glow = ctx.createRadialGradient(c.x, c.y - 12 * s, 2, c.x, c.y - 12 * s, 42 * s);
-  glow.addColorStop(0, `rgba(178,140,255,${0.34 + pulse * 0.18})`);
+  glow.addColorStop(0, `rgba(178,140,255,${0.16 + pulse * 0.08})`);
   glow.addColorStop(1, 'rgba(178,140,255,0)');
   ctx.fillStyle = glow;
   ctx.fillRect(c.x - 42 * s, c.y - 54 * s, 84 * s, 84 * s);
@@ -1119,7 +1179,7 @@ function drawOilFlask(ctx, state, view, x, y, t, glow) {
   const c = project(view, x + 0.5, y + 0.5, 12);
   c.y += bob;
   const g = ctx.createRadialGradient(c.x, c.y, 1, c.x, c.y, 24 * s);
-  g.addColorStop(0, `rgba(232,185,92,${0.4 + glow * 0.3})`);
+  g.addColorStop(0, `rgba(232,185,92,${0.16 + glow * 0.14})`);
   g.addColorStop(1, 'rgba(232,185,92,0)');
   ctx.fillStyle = g;
   ctx.fillRect(c.x - 24 * s, c.y - 24 * s, 48 * s, 48 * s);
@@ -1153,11 +1213,7 @@ function drawKeeper(ctx, state, view, t) {
     bumpY = state.bumpAnim.dy * bp;
   }
   const c = project(view, k.rx + 0.5 + bumpX, k.ry + 0.5 + bumpY, lift);
-  // Ground shadow: he walks on the deck, so it stays put and steady.
-  ctx.fillStyle = 'rgba(4,14,24,0.42)';
-  ctx.beginPath();
-  ctx.ellipse(c.x, c.y + 2 * s, 11 * s, 4.4 * s, 0, 0, 6.283);
-  ctx.fill();
+  castShadow(ctx, state, view, k.rx + 0.5 + bumpX, k.ry + 0.5 + bumpY, 34, 11);
   const pool = ctx.createRadialGradient(c.x, c.y - 8 * s, 2, c.x, c.y - 8 * s, 52 * s);
   pool.addColorStop(0, 'rgba(246,231,168,0.34)');
   pool.addColorStop(1, 'rgba(246,231,168,0)');
@@ -1468,8 +1524,6 @@ function drawDecisionPath(ctx, state, view, t) {
   ctx.lineDashOffset = -(t * 26 % 16) * s;
   ctx.strokeStyle = 'rgba(120,220,245,0.9)';
   ctx.lineWidth = 3.6 * s;
-  ctx.shadowColor = 'rgba(90,200,240,0.8)';
-  ctx.shadowBlur = 7 * s;
   ctx.beginPath();
   ctx.moveTo(pts[0].x, pts[0].y);
   for (let i = 1; i < pts.length; i++) {
@@ -1485,7 +1539,6 @@ function drawDecisionPath(ctx, state, view, t) {
   }
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.shadowBlur = 0;
   // Chevrons every few cells.
   ctx.strokeStyle = 'rgba(210,245,255,0.95)';
   ctx.lineWidth = 2.6 * s;
@@ -1515,21 +1568,22 @@ function drawRoute(ctx, state, view) {
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.shadowColor = 'rgba(246,205,120,0.85)';
-  ctx.shadowBlur = 9 * s;
   ctx.strokeStyle = 'rgba(232,185,92,0.55)';
   ctx.lineWidth = 11 * s;
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
-  for (const pt of pts.slice(1)) ctx.lineTo(pt.x, pt.y);
-  ctx.stroke();
-  ctx.shadowBlur = 0;
+  const traceRoute = () => {
+    ctx.beginPath();
+    pts.forEach((pt, i) => {
+      const prev = route[i - 1];
+      const jump = prev &&
+        Math.abs(route[i].x - prev.x) + Math.abs(route[i].y - prev.y) > 1;
+      if (i === 0 || jump) ctx.moveTo(pt.x, pt.y); else ctx.lineTo(pt.x, pt.y);
+    });
+    ctx.stroke();
+  };
+  traceRoute();
   ctx.strokeStyle = 'rgba(255,240,190,0.92)';
   ctx.lineWidth = 4.6 * s;
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
-  for (const pt of pts.slice(1)) ctx.lineTo(pt.x, pt.y);
-  ctx.stroke();
+  traceRoute();
   // Footprint ticks along the road: motion evidence in a still.
   ctx.fillStyle = 'rgba(255,248,214,0.95)';
   for (let i = 1; i < pts.length; i++) {
@@ -1602,7 +1656,7 @@ function drawGuardian(ctx, state, view, patrol, t) {
   const ahead = project(view, g.x + 0.5 + (patrol.to[0] - patrol.from[0]) * 0.001 + g.face * 1.9,
     g.y + 0.5 + (patrol.to[1] - patrol.from[1]) * 0.001, lift);
   const coneGrad = ctx.createRadialGradient(c.x, c.y, 4 * s, c.x, c.y, 74 * s);
-  coneGrad.addColorStop(0, 'rgba(226,84,60,0.34)');
+  coneGrad.addColorStop(0, 'rgba(226,84,60,0.15)');
   coneGrad.addColorStop(1, 'rgba(226,84,60,0)');
   ctx.fillStyle = coneGrad;
   ctx.beginPath();
@@ -1618,10 +1672,7 @@ function drawGuardian(ctx, state, view, patrol, t) {
   ctx.beginPath();
   ctx.ellipse(c.x, c.y + 2 * s, 15 * s, 6 * s, 0, 0, 6.283);
   ctx.stroke();
-  ctx.fillStyle = 'rgba(4,14,24,0.45)';
-  ctx.beginPath();
-  ctx.ellipse(c.x, c.y + 2 * s, 11 * s, 4.4 * s, 0, 0, 6.283);
-  ctx.fill();
+  castShadow(ctx, state, view, g.x + 0.5, g.y + 0.5, 36, 11);
   // Boots mid-stride.
   ctx.fillStyle = '#241812';
   for (const side of [-1, 1]) {
@@ -1944,6 +1995,93 @@ function drawDriftFog(ctx, state, view, t) {
   }
 }
 
+// Multiply lighting map: the whole harbour is painted first, then one
+// offscreen light map is multiplied over it. Ambient night dims
+// everything to a blue-grey floor; light is added back (in the map,
+// with 'lighter') only where the single source actually reaches — the
+// lens, the traced beam segments, lit/residual bridge cells — plus the
+// two other focal points the eye is meant to find: the keeper's hand
+// lantern and the vermilion exit. Additive glow in the scene itself is
+// reserved for those same three focals; everything else is lit, not
+// glowing. The map canvas is cached and sized at device pixels, so the
+// multiply stays crisp on retina displays.
+let lightCanvas = null;
+let lightCtx = null;
+function drawLightingMap(ctx, state, view, t) {
+  // Half resolution: light is soft, the upscale is invisible, and the
+  // multiply costs a quarter of a full-screen pass.
+  const dpr = (view.dpr || 1) * 0.5;
+  const bw = Math.max(2, Math.round(view.w * dpr));
+  const bh = Math.max(2, Math.round(view.h * dpr));
+  if (!lightCanvas) {
+    lightCanvas = document.createElement('canvas');
+    lightCtx = lightCanvas.getContext('2d');
+  }
+  if (lightCanvas.width !== bw || lightCanvas.height !== bh) {
+    lightCanvas.width = bw;
+    lightCanvas.height = bh;
+  }
+  const g = lightCtx;
+  const s = view.scale;
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1;
+  // Ambient floor: dawn is brighter and warmer than deep night.
+  g.fillStyle = state.level.dawn ? 'rgb(196,186,184)' : 'rgb(150,162,190)';
+  g.fillRect(0, 0, view.w, view.h);
+  g.globalCompositeOperation = 'lighter';
+  const pool = (x, y, r, rgba) => {
+    const grad = g.createRadialGradient(x, y, 2, x, y, r);
+    grad.addColorStop(0, rgba);
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.fillRect(x - r, y - r, r * 2, r * 2);
+  };
+  // Focal 1: the lens and every traced beam segment.
+  const lens = lighthouseLens(state, view);
+  pool(lens.x, lens.y, 250 * s, 'rgba(255,224,160,0.85)');
+  g.lineCap = 'round';
+  for (const seg of state.beamSegments) {
+    const a = project(view, seg.x1, seg.y1, 0);
+    const b = project(view, seg.x2, seg.y2, 0);
+    const start = seg.fromLens ? lens : { x: a.x, y: a.y - 34 * s };
+    const end = { x: b.x, y: b.y - 6 * s };
+    g.strokeStyle = `rgba(255,216,150,${0.34 * Math.min(1, seg.energy + 0.25)})`;
+    g.lineWidth = 58 * s;
+    g.beginPath(); g.moveTo(start.x, start.y); g.lineTo(end.x, end.y); g.stroke();
+    g.strokeStyle = `rgba(255,232,180,${0.30 * Math.min(1, seg.energy + 0.25)})`;
+    g.lineWidth = 26 * s;
+    g.beginPath(); g.moveTo(start.x, start.y); g.lineTo(end.x, end.y); g.stroke();
+  }
+  // Lit and afterglow bridge cells hold their light in the map, so the
+  // road reads even where the beam cone has swept past.
+  const roadKeys = new Set([...state.lit.keys(), ...state.residual.keys()]);
+  for (const key of roadKeys) {
+    const x = key % state.level.w;
+    const y = Math.floor(key / state.level.w);
+    if (!'.FGoI'.includes(cellAt(state.level, x, y))) continue;
+    const { glow } = cellLight(state, x, y);
+    if (glow < 0.05) continue;
+    const c = project(view, x + 0.5, y + 0.5, 4);
+    g.fillStyle = `rgba(255,220,160,${0.30 * glow})`;
+    g.beginPath();
+    g.ellipse(c.x, c.y, view.tw * 0.58, view.th * 0.72, 0, 0, 6.283);
+    g.fill();
+  }
+  // Focal 2: the keeper's hand lantern.
+  const kp = project(view, state.keeper.rx + 0.5, state.keeper.ry + 0.5, 16);
+  pool(kp.x, kp.y, 125 * s, 'rgba(255,226,170,0.62)');
+  // Focal 3: the exit gate.
+  const ep = project(view, state.level.exit.x + 0.5, state.level.exit.y + 0.5, 22);
+  pool(ep.x, ep.y, 150 * s, 'rgba(255,196,150,0.58)');
+  void t;
+  ctx.save();
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(lightCanvas, 0, 0, view.w, view.h);
+  ctx.restore();
+}
+
 // Full world render: sky and sea, tiles back-to-front, entities sorted by
 // depth, then the beam and fog over everything.
 export function drawWorld(ctx, state, view, t) {
@@ -1956,6 +2094,19 @@ export function drawWorld(ctx, state, view, t) {
       if (y < 0 || y >= level.h) continue;
       drawTile(ctx, state, view, x, y, t);
     }
+  }
+
+  // Atmospheric depth wash over the board plane: far (top) cells lift
+  // toward fog, near (bottom) cells deepen — the board's own three
+  // layers inside the harbour, before entities stand on it.
+  {
+    const pal = paletteFor(level);
+    const wash = ctx.createLinearGradient(0, view.h * 0.10, 0, view.h * 0.96);
+    wash.addColorStop(0, `rgba(${pal.fog},0.15)`);
+    wash.addColorStop(0.45, `rgba(${pal.fog},0)`);
+    wash.addColorStop(1, 'rgba(2,10,18,0.16)');
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, view.h * 0.10, view.w, view.h * 0.86);
   }
 
   drawRoute(ctx, state, view);
@@ -2033,5 +2184,8 @@ export function drawWorld(ctx, state, view, t) {
   for (const e of entities) e.draw();
 
   drawBeam(ctx, state, view, t);
+  drawLightingMap(ctx, state, view, t);
+  // Foreground fog is the nearest layer: it drifts in front of the
+  // lit harbour, unlit itself, which is what sells the depth.
   drawDriftFog(ctx, state, view, t);
 }
