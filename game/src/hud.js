@@ -170,18 +170,17 @@ function drawLevelPlate(ctx, state, view) {
   const s = view.scale;
   const x = 18 * s;
   const y = 16 * s;
-  const w = 292 * s;
-  const h = 48 * s;
+  const w = 262 * s;
+  const h = 36 * s;
   panel(ctx, x, y, w, h, s);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = PAL.paper;
+  // No subtitle line: at thumbnail size it was unreadable noise under
+  // the one word that matters, the night's name.
   fitFont(ctx, state.level.name, w - 28 * s,
     (state.level.name.length > 18 ? 22 : 25) * s);
-  ctx.fillText(state.level.name, x + 16 * s, y + 29 * s);
-  ctx.fillStyle = 'rgba(220,232,228,0.96)';
-  fitFont(ctx, state.level.sub, w - 28 * s, 13.5 * s, '400', 'italic ');
-  ctx.fillText(state.level.sub, x + 16 * s, y + 43 * s);
+  ctx.fillText(state.level.name, x + 16 * s, y + 25 * s);
 }
 
 // Objective banner, top centre: the whole game in one readable line.
@@ -189,8 +188,8 @@ function drawLevelPlate(ctx, state, view) {
 // the harbour chart, score/depth/total in the console big numbers.
 function drawObjective(ctx, state, view, t = 0) {
   const s = view.scale;
-  const w = 452 * s;
-  const h = 36 * s;
+  const w = 432 * s;
+  const h = 33 * s;
   const x = view.w / 2 - w / 2;
   const y = 14 * s;
   panel(ctx, x, y, w, h, s);
@@ -200,15 +199,15 @@ function drawObjective(ctx, state, view, t = 0) {
   const objective = warden
     ? 'Light the road \u2192 dodge WARDEN \u2192 EXIT'
     : 'Light the road \u2192 reach EXIT';
-  fitFont(ctx, objective, w - 36 * s, 20 * s);
-  ctx.fillText(objective, view.w / 2, y + 24 * s);
+  fitFont(ctx, objective, w - 36 * s, 19 * s);
+  ctx.fillText(objective, view.w / 2, y + 22 * s);
   void t;
 }
 
 // The keeper's console: ONE slim band along the bottom instead of
 // three stacked rows (decision bar + tool belt + stat bricks used to
 // claim a quarter of the frame). Left: the big numbers a thumbnail
-// reads — TIME, STEPS, EXIT, OIL, FLOOR/NIGHT — as columns in a
+// reads — TIME, EXIT (hero), OIL, FLOOR/NIGHT — as columns in a
 // single panel, no per-stat boxes. Right: the decision line on top,
 // the eight tools as two rows of compact chips below; a tool's full
 // name and blurb appear in a tooltip on hover / keyboard focus, so
@@ -220,7 +219,7 @@ const TOOL_SHORT = {
   anchor: 'ANCHOR', prism: 'PRISM', oil: 'OIL', bell: 'BELL',
   wedge: 'WEDGE', decoy: 'DECOY', flare: 'FLARE', boots: 'BOOTS',
 };
-export const CONSOLE_H = 76; // design units, above the scale strip
+export const CONSOLE_H = 56; // design units, above the scale strip
 
 // One drawn glyph per tool, so the belt reads by shape before text:
 // anchor, prism, oil flask, bell, wedge, gull, flare, boot. Strokes
@@ -346,10 +345,10 @@ function drawToolIcon(ctx, id, x, y, s, colour) {
 
 function chartGeometry(view) {
   const s = view.scale;
-  const cell = Math.min(7.5, 150 / 20) * s;
+  const cell = Math.min(6.4, 128 / 20) * s;
   const w = 20 * cell + 24 * s;
-  const h = 13 * cell + 40 * s;
-  return { cell, w, h, x: view.w - w - 14 * s, y: view.h - h - 26 * s };
+  const h = 13 * cell + 34 * s;
+  return { cell, w, h, x: view.w - w - 14 * s, y: view.h - h - 20 * s };
 }
 
 function drawConsole(ctx, state, view, t = 0) {
@@ -358,11 +357,11 @@ function drawConsole(ctx, state, view, t = 0) {
   const x = 14 * s;
   const w = chart.x - x - 10 * s;
   const h = CONSOLE_H * s;
-  const y = view.h - 18 * s - 6 * s - h;
+  const y = view.h - 14 * s - 6 * s - h;
   panel(ctx, x, y, w, h, s);
   const urgent = state.urgent && state.mode === 'playing';
   const pulse = urgent ? 0.5 + 0.5 * Math.sin(t * 9) : 0;
-  const floorInfo = floorForNight(state.level.index + 1);
+  void floorForNight; // floor/night live on the title + scale strip
   const exitSteps = state.decision && state.decision.steps >= 0
     ? state.decision.steps : null;
   // Captions survive only where they carry a number found nowhere
@@ -371,28 +370,23 @@ function drawConsole(ctx, state, view, t = 0) {
   // and the columns narrow — the freed width goes to tool chips.
   const timeCol = ['TIME', formatTime(state.time),
     urgent ? '#FF9A6B' : state.time > state.level.par ? '#E8A37C' : PAL.paper,
-    urgent ? 'LAST LIGHT!' : `par ${formatTime(state.level.par)}`, null, 104];
+    urgent ? 'LAST LIGHT!' : `par ${formatTime(state.level.par)}`, null, 88];
   const oilCol = ['OIL', `${state.oil} / ${state.level.oils.length}`, PAL.lamp,
-    '', state.oil, 74, (v) => `${Math.round(v)} / ${state.level.oils.length}`];
-  const floorCol = ['FLOOR', `${floorInfo.index + 1} / 12`, PAL.lamp,
-    state.runMode === 'nights' ? `NIGHT ${state.level.index + 1}/124` : '',
-    null, 92];
+    '', state.oil, 58, (v) => `${Math.round(v)} / ${state.level.oils.length}`];
   const exitCol = ['EXIT', exitSteps != null ? `${exitSteps}` : '—', '#9ADCF2',
-    '', exitSteps, 56];
+    '', exitSteps, 62];
   const cols = state.runMode === 'endless'
     ? [timeCol,
        ['SCORE', `${state.endlessScore}`, PAL.lamp, '', state.endlessScore, 100],
        ['DEPTH', `${state.endlessDepth}`, PAL.paper, '', state.endlessDepth, 64],
-       exitCol, oilCol, floorCol]
+       exitCol, oilCol]
     : state.runMode === 'trial'
       ? [timeCol,
          ['TOTAL', formatTime(state.trialTotal + (state.trialCounted ? 0 : state.time)),
           PAL.lamp, '', null, 104],
          ['LEG', `${state.trialStage} / 3`, PAL.paper, '', null, 56],
-         exitCol, oilCol, floorCol]
-      : [timeCol,
-         ['STEPS', `${state.steps}`, PAL.paper, '', state.steps, 64],
-         exitCol, oilCol, floorCol];
+         exitCol, oilCol]
+      : [timeCol, exitCol, oilCol];
   let cx = x + 16 * s;
   cols.forEach(([label, value, colour, caption, numeric, colW, format], i) => {
     if (i > 0) {
@@ -411,9 +405,10 @@ function drawConsole(ctx, state, view, t = 0) {
       ctx.stroke();
     }
     ctx.textAlign = 'left';
-    ctx.fillStyle = HUD_LABEL;
-    ctx.font = `700 ${11 * s}px Georgia, serif`;
-    ctx.fillText(label, cx, y + 20 * s);
+    const hero = label === 'EXIT';
+    ctx.fillStyle = hero ? '#9ADCF2' : 'rgba(190,205,200,0.62)';
+    ctx.font = `700 ${(hero ? 12 : 10) * s}px Georgia, serif`;
+    ctx.fillText(label, cx, y + 16 * s);
     let shown = value;
     let pop = 0;
     if (numeric != null) {
@@ -423,12 +418,13 @@ function drawConsole(ctx, state, view, t = 0) {
       shown = format ? format(eased.value) : `${Math.round(eased.value)}`;
     }
     ctx.fillStyle = colour;
-    ctx.font = `700 ${28 * s * (1 + pop * 0.14)}px Georgia, serif`;
-    ctx.fillText(shown, cx, y + 54 * s);
+    const numSize = hero ? 38 : 21;
+    ctx.font = `700 ${numSize * s * (1 + pop * 0.14)}px Georgia, serif`;
+    ctx.fillText(shown, cx, y + (hero ? 48 : 41) * s);
     if (caption) {
       ctx.fillStyle = caption === 'LAST LIGHT!' ? '#FF9A6B' : HUD_DIM;
-      ctx.font = `600 ${11 * s}px Georgia, serif`;
-      ctx.fillText(caption, cx, y + 69 * s);
+      ctx.font = `600 ${10 * s}px Georgia, serif`;
+      ctx.fillText(caption, cx, y + 53 * s);
     }
     cx += colW * s;
   });
@@ -451,13 +447,20 @@ function drawConsole(ctx, state, view, t = 0) {
       `${o.label} ${o.steps}${i > 0 && best ? ` (+${o.steps - best.steps})` : ''}${o.viaPortal ? ' via PORTAL' : o.viaIce ? ' via ICE' : ''}`).join('  ·  ');
     const parts = [];
     if (d.steps === 0) parts.push('AT THE GATE');
-    else if (opts) parts.push(`GO ${best.label} \u2014 EXIT IN ${best.steps}${d.options[1] ? ` \u00b7 ${d.options[1].label} ${d.options[1].steps} (+${d.options[1].steps-best.steps})` : ''}`);
+    else if (opts) parts.push(`${best.label} \u2192 EXIT ${best.steps}${d.options[1] ? ` \u00b7 ${d.options[1].label} ${d.options[1].steps} (+${d.options[1].steps-best.steps})` : ''}`);
     else if (d.steps < 0) parts.push('NO ROAD — TURN THE BEAM');
-    if (d.portalSaves > 0) parts.push(`PORTAL SAVES ${d.portalSaves}`);
+    if (d.portalSaves > 0) parts.push(`PORTAL \u2212${d.portalSaves}`);
+    const verdict = parts.join('   \u00b7   ');
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#FFD98A';
-    fitFont(ctx, parts.join('   ·   '), rw - 78 * s, 15.5 * s);
-    ctx.fillText(parts.join('   ·   '), rx, y + 18 * s);
+    fitFont(ctx, verdict, rw - 102 * s, 20 * s);
+    const vw = Math.min(rw - 78 * s, ctx.measureText(verdict).width + 26 * s);
+    const vg = ctx.createLinearGradient(rx, y + 2 * s, rx, y + 22 * s);
+    vg.addColorStop(0, '#FFE3A1'); vg.addColorStop(1, '#E8B95C');
+    ctx.fillStyle = vg;
+    ctx.beginPath(); ctx.roundRect(rx - 4 * s, y + 3 * s, vw, 22 * s, 11 * s); ctx.fill();
+    ctx.strokeStyle = 'rgba(122,90,32,0.9)'; ctx.lineWidth = 1.2 * s; ctx.stroke();
+    ctx.fillStyle = '#1C2E3E';
+    ctx.fillText(verdict, rx + 9 * s, y + 19 * s);
   }
   // Pause chip (touch has no Escape key).
   const pauseW = 66 * s;
@@ -483,13 +486,13 @@ function drawConsole(ctx, state, view, t = 0) {
   // actually does (with its duration) on the line under — so the
   // belt needs no hover to be understood. The console keeps its
   // height: the decision line and chips simply pack tighter.
-  const chipGap = 6 * s;
-  const chipW = (rw - chipGap * 3) / 4;
-  const chipH = 23 * s;
+  const chipGap = 4 * s;
+  const chipW = (rw - chipGap * 7) / 8;
+  const chipH = 22 * s;
   const anyActive = TOOLS.some((x) => state.toolFx && (state.toolFx[x.id] || 0) > 0);
   TOOLS.forEach((tool, i) => {
-    const chipX = rx + (i % 4) * (chipW + chipGap);
-    const chipY = y + 24 * s + Math.floor(i / 4) * (chipH + 3 * s);
+    const chipX = rx + i * (chipW + chipGap);
+    const chipY = y + 29 * s;
     const count = state.tools ? (state.tools[tool.id] || 0) : 0;
     const active = state.toolFx ? (state.toolFx[tool.id] || 0) : 0;
     const flash = state.toolFlash && state.toolFlash.id === tool.id
@@ -497,21 +500,27 @@ function drawConsole(ctx, state, view, t = 0) {
     const quiet = anyActive && active <= 0; // one tool burning: the rest step back
     const hover = state.hoverId === `tool-${tool.id}` ||
       state.focusId === `tool-${tool.id}`;
-    ctx.fillStyle = hover ? 'rgba(58,92,104,0.95)' : quiet ? 'rgba(14,32,48,0.55)' : 'rgba(18,42,60,0.9)';
-    ctx.beginPath();
-    ctx.roundRect(chipX, chipY, chipW, chipH, 6 * s);
-    ctx.fill();
+    // Subtraction: resting tools have no box at all — icon, name and
+    // count float dim on the panel; only hover/active earns a plate.
+    if (hover || active > 0) {
+      ctx.fillStyle = hover ? 'rgba(58,92,104,0.95)' : 'rgba(18,42,60,0.62)';
+      ctx.beginPath();
+      ctx.roundRect(chipX, chipY, chipW, chipH, 6 * s);
+      ctx.fill();
+    }
     if (active > 0 || flash > 0) {
       ctx.fillStyle = `rgba(232,185,92,${0.18 + flash * 0.4})`;
       ctx.beginPath();
       ctx.roundRect(chipX + 1.5 * s, chipY + 1.5 * s, chipW - 3 * s, chipH - 3 * s, 5 * s);
       ctx.fill();
     }
-    ctx.strokeStyle = active > 0 ? PAL.lamp : 'rgba(232,185,92,0.45)';
-    ctx.lineWidth = 1.2 * s;
-    ctx.beginPath();
-    ctx.roundRect(chipX, chipY, chipW, chipH, 6 * s);
-    ctx.stroke();
+    if (active > 0 || hover) {
+      ctx.strokeStyle = active > 0 ? PAL.lamp : 'rgba(232,185,92,0.7)';
+      ctx.lineWidth = 1.2 * s;
+      ctx.beginPath();
+      ctx.roundRect(chipX, chipY, chipW, chipH, 6 * s);
+      ctx.stroke();
+    }
     if (active > 0 && tool.seconds > 0) {
       // Remaining-time bar rides the chip's top edge, clear of the
       // effect line at its foot.
@@ -525,19 +534,22 @@ function drawConsole(ctx, state, view, t = 0) {
     // Spent is a word; active is a countdown plus a burning triangle.
     const status = active > 0 ? `${active.toFixed(1)}s`
       : dim ? 'spent' : `x${count}`;
-    drawToolIcon(ctx, tool.id, chipX + 19 * s, chipY + chipH / 2, s * 1.02,
+    drawToolIcon(ctx, tool.id, chipX + 17 * s, chipY + chipH / 2, s * 0.88,
       dim || quiet ? HUD_DIM : active > 0 ? PAL.lamp : PAL.lampDeep);
     ctx.textAlign = 'left';
     ctx.fillStyle = dim ? HUD_DIM : HUD_LABEL;
-    ctx.font = `700 ${10 * s}px Georgia, serif`;
-    ctx.fillText(tool.key, chipX + 4.5 * s, chipY + 15 * s);
-    ctx.fillStyle = dim || quiet ? HUD_DIM : PAL.paper;
-    fitFont(ctx, TOOL_SHORT[tool.id], chipW - 74 * s, 13.5 * s);
-    ctx.fillText(TOOL_SHORT[tool.id], chipX + 31 * s, chipY + 16 * s);
+    ctx.font = `700 ${9 * s}px Georgia, serif`;
+    ctx.fillText(tool.key, chipX + 3 * s, chipY + 14.5 * s);
+    ctx.fillStyle = dim || quiet ? HUD_DIM : active > 0 || hover ? PAL.paper : 'rgba(233,228,212,0.55)';
+    // Active chip shows icon + countdown only; name + timer collided.
+    if (active <= 0) {
+      fitFont(ctx, TOOL_SHORT[tool.id], chipW - 58 * s, 11 * s);
+      ctx.fillText(TOOL_SHORT[tool.id], chipX + 28 * s, chipY + 15 * s);
+    }
     ctx.textAlign = 'right';
-    ctx.fillStyle = dim ? HUD_DIM : PAL.lamp;
-    ctx.font = `700 ${13 * s}px Georgia, serif`;
-    ctx.fillText(status, chipX + chipW - (active > 0 ? 16 : 7) * s, chipY + 16 * s);
+    ctx.fillStyle = dim ? HUD_DIM : active > 0 || hover ? PAL.lamp : 'rgba(232,185,92,0.72)';
+    ctx.font = `700 ${12 * s}px Georgia, serif`;
+    ctx.fillText(status, chipX + chipW - (active > 0 ? 16 : 5) * s, chipY + 15 * s);
     if (active > 0) {
       ctx.fillStyle = PAL.lamp;
       ctx.beginPath();
@@ -574,17 +586,17 @@ function drawConsole(ctx, state, view, t = 0) {
 // game in true numbers, always on screen.
 function drawScaleStrip(ctx, state, view) {
   const s = view.scale;
-  const h = 18 * s;
+  const h = 14 * s;
   ctx.fillStyle = 'rgba(6,16,28,0.92)';
   ctx.fillRect(0, view.h - h, view.w, h);
   ctx.strokeStyle = 'rgba(232,185,92,0.5)';
   ctx.lineWidth = 1.2 * s;
   ctx.beginPath(); ctx.moveTo(0, view.h - h); ctx.lineTo(view.w, view.h - h); ctx.stroke();
   ctx.textAlign = 'center';
-  ctx.fillStyle = PAL.lamp;
-  ctx.font = `700 ${11.5 * s}px Georgia, serif`;
-  ctx.fillText('124 NIGHTS  ·  12 FLOORS  ·  8 TOOLS  ·  DAILY HARBOR  ·  ENDLESS FOG  ·  TIME TRIAL  ·  372 LAMPS',
-    view.w / 2, view.h - 5.5 * s);
+  ctx.fillStyle = 'rgba(232,185,92,0.52)';
+  ctx.font = `700 ${9.5 * s}px Georgia, serif`;
+  ctx.fillText('124 NIGHTS  ·  12 FLOORS  ·  8 TOOLS  ·  DAILY HARBOR  ·  ENDLESS FOG  ·  TIME TRIAL',
+    view.w / 2, view.h - 4 * s);
   void state;
 }
 
@@ -601,15 +613,15 @@ function drawChart(ctx, state, view, t) {
   const pct = Math.round(easedNumber('chartPct', (exploredCount / total) * 100, t, state.photo).value);
   ctx.textAlign = 'left';
   ctx.fillStyle = HUD_LABEL;
-  ctx.font = `700 ${11.5 * s}px Georgia, serif`;
-  ctx.fillText('HARBOUR CHART', x + 12 * s, y + 21 * s);
+  ctx.font = `700 ${10.5 * s}px Georgia, serif`;
+  ctx.fillText('CHART', x + 12 * s, y + 19 * s);
   ctx.textAlign = 'right';
   ctx.fillStyle = PAL.lamp;
-  ctx.font = `700 ${20 * s}px Georgia, serif`;
-  ctx.fillText(`${pct}%`, x + w - 12 * s, y + 22 * s);
+  ctx.font = `700 ${18 * s}px Georgia, serif`;
+  ctx.fillText(`${pct}%`, x + w - 12 * s, y + 20 * s);
   ctx.textAlign = 'left';
   const ox = x + 12 * s;
-  const oy = y + 30 * s;
+  const oy = y + 26 * s;
   for (let cy = 0; cy < level.h; cy++) {
     for (let cx = 0; cx < level.w; cx++) {
       const key = cy * level.w + cx;
@@ -749,15 +761,15 @@ function drawChart(ctx, state, view, t) {
 // restates it; the panel is just lamps over their one-line key.
 function drawControlsHint(ctx, state, view) {
   const s = view.scale;
-  const w = 148 * s;
-  const h = 56 * s;
+  const w = 132 * s;
+  const h = 44 * s;
   const x = view.w - w - 14 * s;
   const y = 14 * s;
   panel(ctx, x, y, w, h, s);
   const lamps = state.lampPreview;
   for (let i = 0; i < 3; i++) {
-    const lx = x + 40 * s + i * 34 * s;
-    lampIcon(ctx, lx, y + 20 * s, 9 * s, i < lamps, s);
+    const lx = x + 34 * s + i * 32 * s;
+    lampIcon(ctx, lx, y + 16 * s, 8 * s, i < lamps, s);
     // Earned vs not is a tick vs a cross under each lamp, so the
     // preview does not rely on lit/unlit colour alone.
     ctx.strokeStyle = i < lamps ? '#9FD8B4' : HUD_DIM;
@@ -765,19 +777,17 @@ function drawControlsHint(ctx, state, view) {
     ctx.lineCap = 'round';
     ctx.beginPath();
     if (i < lamps) {
-      ctx.moveTo(lx - 5 * s, y + 37 * s);
-      ctx.lineTo(lx - 1.5 * s, y + 41 * s);
-      ctx.lineTo(lx + 5.5 * s, y + 33 * s);
+      ctx.moveTo(lx - 5 * s, y + 31 * s);
+      ctx.lineTo(lx - 1.5 * s, y + 35 * s);
+      ctx.lineTo(lx + 5.5 * s, y + 28 * s);
     } else {
-      ctx.moveTo(lx - 4 * s, y + 34 * s); ctx.lineTo(lx + 4 * s, y + 42 * s);
-      ctx.moveTo(lx + 4 * s, y + 34 * s); ctx.lineTo(lx - 4 * s, y + 42 * s);
+      ctx.moveTo(lx - 4 * s, y + 29 * s); ctx.lineTo(lx + 4 * s, y + 37 * s);
+      ctx.moveTo(lx + 4 * s, y + 29 * s); ctx.lineTo(lx - 4 * s, y + 37 * s);
     }
     ctx.stroke();
   }
-  ctx.textAlign = 'center';
-  ctx.fillStyle = HUD_LABEL;
-  ctx.font = `600 ${10.5 * s}px Georgia, serif`;
-  ctx.fillText('FINISH · OIL · PAR', x + w / 2, y + 52 * s);
+  // No caption: ticks/crosses under the lamps carry the meaning;
+  // the words were thumbnail noise (pause glossary spells it out).
 }
 
 function drawTeachBanner(ctx, state, view) {

@@ -136,6 +136,40 @@ no falls, no catches) and
 `screenshots/` to `/output` (or `$MAKEFUN_OUTPUT_DIR`) and writes
 `dossier.json` via `vendor/makefun-game.ts`.
 
+## Usage
+
+Play it in a desktop browser — no install, no build step, no network:
+
+```sh
+# from the repository root, either serve the game folder...
+python3 -m http.server 8000 --directory game
+# ...then open http://localhost:8000/  (or simply open game/index.html)
+```
+
+Controls: mouse or `Q`/`E` aims the lighthouse beam, `WASD` / arrow
+keys (or clicking a neighbouring cell) walks, `1`–`8` fires a keeper
+tool, `U` undoes, `R` restarts the night, `Esc`/`P` pauses, `M` mutes,
+`+`/`-` sets volume, and `Tab` + `Enter` drives every button and tool
+slot from the keyboard. The gold verdict pill in the console always
+prices the junction for you — for example `EAST → EXIT 6 · WEST 8 (+2)`
+means east reaches the gate in 6 steps while west takes 8.
+
+Verify a checkout before trusting it:
+
+```sh
+node tests/validate.mjs   # 191 harbours: connectivity, oil, lightability
+node tests/logic.mjs      # generator, tools, warden preview
+node tests/solve.mjs      # autoplayer walks all 124 nights clean
+node tests/shots.mjs      # retakes the four 1280x720 screenshots
+```
+
+Package the make.fun entry bundle (copies `game/` and `screenshots/`
+to `/output`, or `$MAKEFUN_OUTPUT_DIR`, and writes `dossier.json`):
+
+```sh
+node main.ts              # Node >= 22.18
+```
+
 ## Licence
 
 MIT — see [LICENSE](LICENSE).

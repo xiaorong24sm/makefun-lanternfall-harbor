@@ -1082,17 +1082,19 @@ function drawExitGate(ctx, state, view, x, y, t) {
   // Plaque: EXIT plus the live shortest-road step count.
   const exitSteps = state.decision && state.decision.steps >= 0
     ? `EXIT ${state.decision.steps}` : 'EXIT';
-  const plaqueW = (exitSteps.length > 4 ? 76 : 54) * s;
-  ctx.fillStyle = '#1C2E3E';
-  ctx.fillRect(c.x - plaqueW / 2, c.y - 45 * s, plaqueW, 19 * s);
-  ctx.strokeStyle = PAL.lampDeep;
+  const plaqueW = (exitSteps.length > 4 ? 86 : 60) * s;
+  const pg = ctx.createLinearGradient(0, c.y - 47 * s, 0, c.y - 24 * s);
+  pg.addColorStop(0, '#FFE3A1'); pg.addColorStop(1, '#E8B95C');
+  ctx.fillStyle = pg;
+  ctx.beginPath(); ctx.roundRect(c.x - plaqueW / 2, c.y - 47 * s, plaqueW, 23 * s, 6 * s); ctx.fill();
+  ctx.strokeStyle = '#7A5A20';
   ctx.lineWidth = 1.6 * s;
-  ctx.strokeRect(c.x - plaqueW / 2, c.y - 45 * s, plaqueW, 19 * s);
-  ctx.fillStyle = PAL.lamp;
-  ctx.font = `700 ${15.5 * s}px Georgia, serif`;
+  ctx.stroke();
+  ctx.fillStyle = '#1C2E3E';
+  ctx.font = `700 ${17.5 * s}px Georgia, serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(exitSteps, c.x, c.y - 35.2 * s);
+  ctx.fillText(exitSteps, c.x, c.y - 35 * s);
   // Vermilion banner snapping in the harbour wind.
   const wave = Math.sin(t * 3.1) * 3 * s;
   poly(ctx, [
@@ -1100,22 +1102,6 @@ function drawExitGate(ctx, state, view, x, y, t) {
     { x: c.x + 42 * s, y: c.y - 43 * s + wave },
     { x: c.x + 24 * s, y: c.y - 38 * s },
   ], PAL.vermilion);
-}
-
-function entityTag(ctx, x, y, text, colour, s, state) {
-  if (state && state.mode === 'title') return;
-  ctx.save();
-  ctx.font = `700 ${10.5 * s}px Georgia, serif`;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  const w = ctx.measureText(text).width + 12 * s;
-  ctx.fillStyle = 'rgba(8,20,32,0.82)';
-  ctx.beginPath(); ctx.roundRect(x - w / 2, y - 8 * s, w, 16 * s, 5 * s); ctx.fill();
-  ctx.strokeStyle = colour;
-  ctx.lineWidth = 1.2 * s; ctx.stroke();
-  ctx.fillStyle = colour;
-  ctx.fillText(text, x, y + 0.5 * s);
-  ctx.restore();
 }
 
 function drawCheckpoint(ctx, state, view, x, y, t) {
@@ -1180,7 +1166,8 @@ function drawPortal(ctx, state, view, x, y, t) {
   }
   ctx.fillStyle = '#F2E8FF';
   ctx.beginPath(); ctx.arc(c.x, c.y - 16 * s, 2.4 * s, 0, 6.283); ctx.fill();
-  entityTag(ctx, c.x, c.y - 58 * s, 'PORTAL', '#C9A8FF', s, state);
+  // No PORTAL tag: ring + pillar + decision pill already say it;
+  // the label only covered the road at thumbnail size.
 }
 
 function drawOilFlask(ctx, state, view, x, y, t, glow) {
@@ -1504,24 +1491,24 @@ function drawKeeper(ctx, state, view, t) {
   drawLeg(farFirst[1]);
   if (state.mode === 'title') return;
   // YOU tag floating over the keeper's hood.
-  ctx.font = `700 ${12.5 * s}px Georgia, serif`;
+  ctx.font = `700 ${13.5 * s}px Georgia, serif`;
   const youLabel = 'YOU';
   const youW = ctx.measureText(youLabel).width + 16 * s;
   const youX = bodyX - youW / 2;
   const youY = bodyY - 66 * s + Math.sin(t * 2.6) * 1.6 * s;
-  ctx.fillStyle = 'rgba(10,26,40,0.92)';
+  ctx.fillStyle = '#F2C96B';
   ctx.beginPath();
-  ctx.roundRect(youX, youY, youW, 19 * s, 9 * s);
+  ctx.roundRect(youX, youY, youW, 20 * s, 9 * s);
   ctx.fill();
-  ctx.strokeStyle = PAL.lampDeep;
+  ctx.strokeStyle = '#7A5A20';
   ctx.lineWidth = 1.5 * s;
   ctx.stroke();
   poly(ctx, [
     { x: bodyX - 4 * s, y: youY + 19 * s },
     { x: bodyX + 4 * s, y: youY + 19 * s },
     { x: bodyX, y: youY + 25 * s },
-  ], 'rgba(10,26,40,0.92)');
-  ctx.fillStyle = PAL.lamp;
+  ], '#F2C96B');
+  ctx.fillStyle = '#1C2E3E';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(youLabel, bodyX, youY + 10 * s);
@@ -1541,37 +1528,44 @@ function drawDecisionPath(ctx, state, view, t) {
   ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
-  ctx.setLineDash([9 * s, 7 * s]);
-  ctx.lineDashOffset = -(t * 26 % 16) * s;
-  ctx.strokeStyle = 'rgba(120,220,245,0.9)';
-  ctx.lineWidth = 3.6 * s;
-  ctx.beginPath();
-  ctx.moveTo(pts[0].x, pts[0].y);
-  for (let i = 1; i < pts.length; i++) {
-    const jump = Math.abs(d.path[i][0] - d.path[i - 1][0]) +
-      Math.abs(d.path[i][1] - d.path[i - 1][1]) > 1;
-    if (jump) {
-      const mx = (pts[i - 1].x + pts[i].x) / 2;
-      const my = Math.min(pts[i - 1].y, pts[i].y) - 46 * s;
-      ctx.quadraticCurveTo(mx, my, pts[i].x, pts[i].y);
-    } else {
-      ctx.lineTo(pts[i].x, pts[i].y);
+  const tracePath = () => {
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for (let i = 1; i < pts.length; i++) {
+      const jump = Math.abs(d.path[i][0] - d.path[i - 1][0]) +
+        Math.abs(d.path[i][1] - d.path[i - 1][1]) > 1;
+      if (jump) {
+        const mx = (pts[i - 1].x + pts[i].x) / 2;
+        const my = Math.min(pts[i - 1].y, pts[i].y) - 46 * s;
+        ctx.quadraticCurveTo(mx, my, pts[i].x, pts[i].y);
+      } else {
+        ctx.lineTo(pts[i].x, pts[i].y);
+      }
     }
-  }
-  ctx.stroke();
+    ctx.stroke();
+  };
+  ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(6,24,38,0.55)';
+  ctx.lineWidth = 8.5 * s;
+  tracePath();
+  ctx.setLineDash([10 * s, 6 * s]);
+  ctx.lineDashOffset = -(t * 26 % 16) * s;
+  ctx.strokeStyle = 'rgba(140,228,250,0.98)';
+  ctx.lineWidth = 4.8 * s;
+  tracePath();
   ctx.setLineDash([]);
   // Chevrons every few cells.
   ctx.strokeStyle = 'rgba(210,245,255,0.95)';
-  ctx.lineWidth = 2.6 * s;
-  for (let i = 2; i < pts.length; i += 3) {
+  ctx.lineWidth = 3.4 * s;
+  for (let i = 1; i < pts.length; i += 2) {
     const dx = pts[i].x - pts[i - 1].x;
     const dy = pts[i].y - pts[i - 1].y;
     const len = Math.hypot(dx, dy) || 1;
     const ux = dx / len, uy = dy / len;
     ctx.beginPath();
-    ctx.moveTo(pts[i].x - ux * 7 * s - uy * 5 * s, pts[i].y - uy * 7 * s + ux * 5 * s);
+    ctx.moveTo(pts[i].x - ux * 9 * s - uy * 6.5 * s, pts[i].y - uy * 9 * s + ux * 6.5 * s);
     ctx.lineTo(pts[i].x, pts[i].y);
-    ctx.lineTo(pts[i].x - ux * 7 * s + uy * 5 * s, pts[i].y - uy * 7 * s - ux * 5 * s);
+    ctx.lineTo(pts[i].x - ux * 9 * s + uy * 6.5 * s, pts[i].y - uy * 9 * s - ux * 6.5 * s);
     ctx.stroke();
   }
   ctx.restore();
@@ -1636,8 +1630,8 @@ function drawGuardian(ctx, state, view, patrol, t) {
   const a = project(view, patrol.from[0] + 0.5, patrol.from[1] + 0.5, 9);
   const b = project(view, patrol.to[0] + 0.5, patrol.to[1] + 0.5, 9);
   ctx.save();
-  ctx.strokeStyle = 'rgba(255,120,90,0.9)';
-  ctx.lineWidth = 4 * s;
+  ctx.strokeStyle = 'rgba(255,110,80,0.95)';
+  ctx.lineWidth = 5 * s;
   ctx.setLineDash([7 * s, 6 * s]);
   ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
   ctx.setLineDash([]);
@@ -1667,7 +1661,8 @@ function drawGuardian(ctx, state, view, patrol, t) {
   ctx.stroke();
   ctx.setLineDash([]);
   // NEXT on a dark plate: bare pale text vanished over lit bridges.
-  ctx.font = `700 ${11 * s}px Georgia, serif`;
+  ctx.globalAlpha = 0.62;
+  ctx.font = `700 ${9 * s}px Georgia, serif`;
   const nextW = ctx.measureText('NEXT').width + 12 * s;
   ctx.fillStyle = 'rgba(60,16,10,0.92)';
   ctx.beginPath();
@@ -1697,10 +1692,14 @@ function drawGuardian(ctx, state, view, patrol, t) {
   const stride = Math.sin(wt * 7.2) * 3.4 * s;
   const bob = Math.abs(Math.sin(wt * 7.2)) * 1.6 * s;
   // Danger ring on his cell.
-  ctx.strokeStyle = `rgba(226,84,60,${0.55 + 0.3 * Math.sin(t * 5)})`;
-  ctx.lineWidth = 2.4 * s;
+  ctx.fillStyle = 'rgba(226,84,60,0.20)';
   ctx.beginPath();
-  ctx.ellipse(c.x, c.y + 2 * s, 15 * s, 6 * s, 0, 0, 6.283);
+  ctx.ellipse(c.x, c.y + 2 * s, 19 * s, 7.5 * s, 0, 0, 6.283);
+  ctx.fill();
+  ctx.strokeStyle = `rgba(255,110,80,${0.75 + 0.25 * Math.sin(t * 5)})`;
+  ctx.lineWidth = 3.2 * s;
+  ctx.beginPath();
+  ctx.ellipse(c.x, c.y + 2 * s, 19 * s, 7.5 * s, 0, 0, 6.283);
   ctx.stroke();
   castShadow(ctx, state, view, g.x + 0.5, g.y + 0.5, 36, 11);
   // Boots mid-stride.
@@ -1852,12 +1851,12 @@ function drawGuardian(ctx, state, view, patrol, t) {
     ctx.fillText('?', c.x + 9 * s, headY - 12 * s);
   }
   // WARDEN label, same language as the keeper's YOU tag.
-  ctx.font = `700 ${11 * s}px Georgia, serif`;
+  ctx.font = `700 ${11.5 * s}px Georgia, serif`;
   const label = 'WARDEN';
   const tw = ctx.measureText(label).width + 14 * s;
   const lx = c.x - tw / 2;
   const ly = Math.max(56 * s, headY - 34 * s); // never hide under the objective banner
-  ctx.fillStyle = 'rgba(120,28,18,0.92)';
+  ctx.fillStyle = 'rgba(178,44,28,0.96)';
   ctx.beginPath();
   ctx.roundRect(lx, ly, tw, 17 * s, 8 * s);
   ctx.fill();
