@@ -2,11 +2,19 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lanternfall Harbor — a maze where the road is light</title>
 <meta name="description" content="124 nights, 12 floors, 8 tools: turn the lighthouse beam to crystallise bridges over fog-water, dodge wardens, jump portal rings, slide the ice, and walk the light before the afterglow dies. Daily Harbor, Endless Fog and Time Trial included.">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' fill='%230B1D2E'/%3E%3Ccircle cx='8' cy='8' r='4' fill='%23FFD98A'/%3E%3C/svg%3E">
 <style>
+  :root {
+    /* Safe-area insets for notched / home-bar displays; main.js reads
+       these so critical HUD never sits under hardware cutouts. */
+    --safe-l: env(safe-area-inset-left, 0px);
+    --safe-r: env(safe-area-inset-right, 0px);
+    --safe-t: env(safe-area-inset-top, 0px);
+    --safe-b: env(safe-area-inset-bottom, 0px);
+  }
   html, body {
     margin: 0;
     height: 100%;
