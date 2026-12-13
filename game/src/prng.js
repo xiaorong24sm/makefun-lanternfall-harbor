@@ -34,7 +34,8 @@ export function makeRng(seed) {
   };
 }
 
-export const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+export const clamp = (v, lo, hi) =>
+  (!Number.isFinite(v) ? lo : v < lo ? lo : v > hi ? hi : v);
 export const lerp = (a, b, t) => a + (b - a) * t;
 export const TAU = Math.PI * 2;
 

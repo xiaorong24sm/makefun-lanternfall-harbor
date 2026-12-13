@@ -23,7 +23,7 @@ export function reflect(dirX, dirY, plate) {
   return plate === '/' ? [-dirY, -dirX] : [dirY, dirX];
 }
 
-function marchRay(level, ox, oy, angle, energy, fogBlobs, lit, segments, depth, fogImmune = false) {
+function marchRay(level, ox, oy, angle, energy, fogBlobs, lit, segments, depth, fogImmune = false, seenMirrors = null) {
   let dx = Math.cos(angle);
   let dy = Math.sin(angle);
   let x = ox;
@@ -51,7 +51,8 @@ function marchRay(level, ox, oy, angle, energy, fogBlobs, lit, segments, depth, 
     if (x < -1.6 || y < -1.6 || x > level.w + 1.6 || y > level.h + 1.6) break;
     const key = cy * level.w + cx;
     if (ch === 'M' || ch === 'N') {
-      if (key !== lastMirror && depth < 3) {
+      if (key !== lastMirror && !(seenMirrors && seenMirrors.includes(key)) && depth < 3) {
+        (seenMirrors = seenMirrors || []).push(key);
         segments.push({ x1: segStart.x, y1: segStart.y, x2: x, y2: y, energy: segEnergy });
         const [rx, ry] = reflect(dx, dy, ch === 'M' ? '/' : '\\');
         dx = rx; dy = ry;
@@ -65,8 +66,8 @@ function marchRay(level, ox, oy, angle, energy, fogBlobs, lit, segments, depth, 
       segments.push({ x1: segStart.x, y1: segStart.y, x2: x, y2: y, energy: segEnergy });
       lastMirror = key;
       // The prism forks the ray; the two children carry slightly less light.
-      marchRay(level, x, y, Math.atan2(dy, dx) - 0.42, e * 0.92, fogBlobs, lit, segments, depth + 1, fogImmune);
-      marchRay(level, x, y, Math.atan2(dy, dx) + 0.42, e * 0.92, fogBlobs, lit, segments, depth + 1, fogImmune);
+      marchRay(level, x, y, Math.atan2(dy, dx) - 0.42, e * 0.92, fogBlobs, lit, segments, depth + 1, fogImmune, seenMirrors ? [...seenMirrors] : null);
+      marchRay(level, x, y, Math.atan2(dy, dx) + 0.42, e * 0.92, fogBlobs, lit, segments, depth + 1, fogImmune, seenMirrors ? [...seenMirrors] : null);
       return;
     } else if (BLOCKERS.has(ch) && !(cx === level.lighthouse.x && cy === level.lighthouse.y)) {
       break; // house, sail or tower: the shadow starts here

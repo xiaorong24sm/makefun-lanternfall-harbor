@@ -328,7 +328,7 @@ function openHarbour(rng, opts) {
   grid[lighthouse.y][lighthouse.x] = 'L';
   grid[start.y][start.x] = 'K';
   grid[exit.y][exit.x] = 'X';
-  grid[exitY][18] = grid[exitY][18] === 'o' ? 'o' : '.';
+  if (!'o*'.includes(grid[exitY][18])) grid[exitY][18] = '.';
 
   const wardens = [];
   if (opts.warden) {
@@ -548,8 +548,10 @@ function buildLevelDef(opts, force = false) {
     generated: true,
     seed: String(opts.seed),
     tier,
-    portal: !!opts.portal,
-    ice: !!opts.ice,
+    // Folded harbours keep their proven east geometry, so portal/ice
+    // requests there are dropped — and the flags say so honestly.
+    portal: !!opts.portal && (!opts.kind || opts.kind === 'open'),
+    ice: !!opts.ice && (!opts.kind || opts.kind === 'open'),
   };
 }
 
@@ -628,7 +630,8 @@ export const FLOORS = [
 ];
 
 export function floorForNight(night) {
-  const index = FLOORS.findIndex((f) => night - 1 >= f.from && night - 1 <= f.to);
+  const n = clamp(Math.round(Number.isFinite(night) ? night : 1), 1, 124);
+  const index = FLOORS.findIndex((f) => n - 1 >= f.from && n - 1 <= f.to);
   const floor = FLOORS[index] || FLOORS[FLOORS.length - 1];
   return { ...floor, index: index < 0 ? FLOORS.length - 1 : index, palette: (index < 0 ? 11 : index) % 6 };
 }
@@ -765,7 +768,7 @@ const MODE_FEATURES = [
 ];
 
 export function dailyDef(dateStr) {
-  const day = Number(dateStr.slice(8, 10)) || 1;
+  const day = clamp(Number(String(dateStr).slice(8, 10)) || 1, 1, 31);
   const features = MODE_FEATURES[hashSeed(`daily-${dateStr}`) % MODE_FEATURES.length];
   return generateLevelDef({
     seed: `daily-${dateStr}`,
@@ -778,6 +781,7 @@ export function dailyDef(dateStr) {
 }
 
 export function endlessDef(runSeed, depth) {
+  depth = Math.max(1, Math.floor(Number.isFinite(depth) ? depth : 1));
   const features = MODE_FEATURES[(depth - 1) % MODE_FEATURES.length];
   const extra = depth >= 4 ? { warden: true } : {};
   const def = generateLevelDef({
@@ -794,6 +798,7 @@ export function endlessDef(runSeed, depth) {
 }
 
 export function trialDef(weekSeed, stage) {
+  stage = clamp(Math.floor(Number.isFinite(stage) ? stage : 1), 1, 3);
   const features = [
     { fog: true, portal: true },
     { gate: true, sail: true, warden: true, ice: true },

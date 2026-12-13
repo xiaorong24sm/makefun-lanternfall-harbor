@@ -9,11 +9,39 @@ import { cellAt, LEVELS } from './levels.js';
 import { TOOLS } from './tools.js';
 import { PALETTE_NAMES, FLOORS, floorForNight } from './generator.js';
 import { clamp } from './prng.js';
+import { guardianAt } from './guardian.js';
 
 export function formatTime(seconds) {
-  const m = Math.floor(seconds / 60);
-  const sec = seconds - m * 60;
+  // Round to tenths first so 59.96 reads 1:00.0, never 0:60.0.
+  const total = Math.max(0, Math.round((Number.isFinite(seconds) ? seconds : 0) * 10) / 10);
+  const m = Math.floor(total / 60);
+  const sec = total - m * 60;
   return `${m}:${sec.toFixed(1).padStart(4, '0')}`;
+}
+
+// Eased display numbers: stat-brick values glide to their true value
+// (ease-out, ~0.5s) with a small scale pop on change, instead of
+// snapping. Photo mode and first sight snap, so screenshots and the
+// opening frame always show the real numbers.
+const easedNumbers = new Map();
+export function easedNumber(key, target, t, snap = false) {
+  const prev = easedNumbers.get(key);
+  // A level change resets steps/chart/exit: snap those instead of
+  // gliding down from the previous harbour's numbers. Score gains are
+  // the one large jump that should count up.
+  const snapJump = key === 'brick-SCORE' ? 4000 : 30;
+  if (!prev || snap || t < prev.t || Math.abs(target - prev.value) > snapJump) {
+    easedNumbers.set(key, { value: target, target, t, pop: 0 });
+    return { value: target, pop: 0 };
+  }
+  const dt = Math.min(Math.max(t - prev.t, 0), 0.1);
+  const changed = target !== prev.target;
+  const k = 1 - Math.exp(-7 * dt);
+  let value = prev.value + (target - prev.value) * k;
+  if (Math.abs(target - value) < 0.02) value = target;
+  const pop = changed ? 1 : Math.max(0, prev.pop - dt * 3.2);
+  easedNumbers.set(key, { value, target, t, pop });
+  return { value, pop };
 }
 
 function panel(ctx, x, y, w, h, s) {
@@ -137,7 +165,8 @@ function drawObjective(ctx, state, view, t = 0) {
       : 'Light the road \u2192 reach the EXIT gate';
   ctx.fillText(objective, view.w / 2, y + 25 * s);
   // Progress: charted share of the harbour, as a gold bar with %.
-  const pct = Math.round((state.explored.size / (state.level.w * state.level.h)) * 100);
+  const pctRaw = (state.explored.size / (state.level.w * state.level.h)) * 100;
+  const pct = easedNumber('chartPct', pctRaw, t, state.photo).value;
   const barW = w - 64 * s;
   const barX = view.w / 2 - barW / 2;
   ctx.fillStyle = 'rgba(127,167,166,0.28)';
@@ -146,7 +175,7 @@ function drawObjective(ctx, state, view, t = 0) {
   ctx.fill();
   ctx.fillStyle = PAL.lampDeep;
   ctx.beginPath();
-  ctx.roundRect(barX, y + 35 * s, barW * Math.max(pct, 2) / 100, 8 * s, 4.5 * s);
+  ctx.roundRect(barX, y + 35 * s, barW * clamp(Math.max(pct, 2), 0, 100) / 100, 8 * s, 4.5 * s);
   ctx.fill();
   void t;
 }
@@ -161,15 +190,17 @@ function drawStatBricks(ctx, state, view, t = 0) {
   const timeBrick = ['TIME', formatTime(state.time),
     urgent ? (pulse > 0.5 ? '#FF9A6B' : '#E2543C')
       : state.time > state.level.par ? '#E8A37C' : PAL.paper, ''];
-  const oilBrick = ['OIL', `${state.oil} / ${state.level.oils.length}`, PAL.lamp, ''];
+  const oilBrick = ['OIL', `${state.oil} / ${state.level.oils.length}`, PAL.lamp, '', state.oil,
+    (v) => `${Math.round(v)} / ${state.level.oils.length}`];
   const chartBrick = ['FLOOR', `${floorForNight(state.level.index + 1).index + 1} / 12`, PAL.lamp, '']; void pct;
   const exitSteps = state.decision && state.decision.steps >= 0
     ? `${state.decision.steps}` : '—';
-  const exitBrick = ['EXIT', exitSteps, '#9ADCF2', ''];
+  const exitBrick = ['EXIT', exitSteps, '#9ADCF2', '',
+    state.decision && state.decision.steps >= 0 ? state.decision.steps : null];
   const bricks = state.runMode === 'endless'
     ? [timeBrick,
-       ['SCORE', `${state.endlessScore}`, PAL.lamp, ''],
-       ['DEPTH', `${state.endlessDepth}`, PAL.paper, ''],
+       ['SCORE', `${state.endlessScore}`, PAL.lamp, '', state.endlessScore],
+       ['DEPTH', `${state.endlessDepth}`, PAL.paper, '', state.endlessDepth],
        exitBrick, oilBrick, chartBrick]
     : state.runMode === 'trial'
       ? [timeBrick,
@@ -177,14 +208,14 @@ function drawStatBricks(ctx, state, view, t = 0) {
          ['LEG', `${state.trialStage} / 3`, PAL.paper, ''],
          exitBrick, oilBrick, chartBrick]
       : [timeBrick,
-         ['STEPS', `${state.steps}`, PAL.paper, ''],
+         ['STEPS', `${state.steps}`, PAL.paper, '', state.steps],
          exitBrick, oilBrick, chartBrick];
   const bw = bricks.length <= 5 ? 150 * s : 124 * s;
   const gap = 9.6 * s;
   const h = 56 * s;
   let x = 16 * s;
   const y = view.h - h - 30 * s;
-  for (const [label, value, colour, sub] of bricks) {
+  for (const [label, value, colour, sub, numeric, format] of bricks) {
     panel(ctx, x, y, bw, h, s);
     if (label === 'TIME' && urgent) {
       ctx.strokeStyle = `rgba(226,84,60,${0.4 + pulse * 0.55})`;
@@ -198,8 +229,15 @@ function drawStatBricks(ctx, state, view, t = 0) {
     ctx.font = `700 ${12 * s}px Georgia, serif`;
     ctx.fillText(label === 'TIME' && urgent ? 'TIME \u00b7 LAST LIGHT!' : label, x + 14 * s, y + 19 * s);
     ctx.fillStyle = colour;
-    ctx.font = `700 ${28 * s}px Georgia, serif`;
-    ctx.fillText(value, x + 12 * s, y + 47 * s);
+    let shown = value;
+    let pop = 0;
+    if (numeric != null) {
+      const eased = easedNumber(`brick-${label}`, numeric, t, state.photo);
+      pop = eased.pop;
+      shown = format ? format(eased.value) : `${Math.round(eased.value)}`;
+    }
+    ctx.font = `700 ${28 * s * (1 + pop * 0.16)}px Georgia, serif`;
+    ctx.fillText(shown, x + 12 * s, y + 47 * s);
     void sub;
     x += bw + gap;
   }
@@ -306,7 +344,7 @@ function drawChart(ctx, state, view, t) {
   panel(ctx, x, y, w, h, s);
   const exploredCount = state.explored.size;
   const total = level.w * level.h;
-  const pct = Math.round((exploredCount / total) * 100);
+  const pct = Math.round(easedNumber('chartPct', (exploredCount / total) * 100, t, state.photo).value);
   ctx.textAlign = 'left';
   ctx.fillStyle = PAL.fog;
   ctx.font = `700 ${11.5 * s}px Georgia, serif`;
@@ -367,18 +405,18 @@ function drawChart(ctx, state, view, t) {
     state.route.forEach((cellPos, i) => {
       const px = ox + (cellPos.x + 0.5) * cell;
       const py = oy + (cellPos.y + 0.5) * cell;
-      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      const prev = state.route[i - 1];
+      const jump = prev && Math.abs(cellPos.x - prev.x) + Math.abs(cellPos.y - prev.y) > 1;
+      if (i === 0 || jump) ctx.moveTo(px, py); else ctx.lineTo(px, py);
     });
     ctx.stroke();
   }
   // Warden marker on the chart.
   for (const patrol of state.guardians || []) {
-    const span = Math.hypot(patrol.to[0] - patrol.from[0], patrol.to[1] - patrol.from[1]) || 1;
-    const leg = span / 0.72;
-    const cyc = (((state.wardenTime != null ? state.wardenTime : state.time) / leg + (patrol.phase || 0)) % 2 + 2) % 2;
-    const f = cyc < 1 ? cyc : 2 - cyc;
-    const gx = ox + (patrol.from[0] + (patrol.to[0] - patrol.from[0]) * f + 0.5) * cell;
-    const gy2 = oy + (patrol.from[1] + (patrol.to[1] - patrol.from[1]) * f + 0.5) * cell;
+    // Same eased patrol function as the world, so chart and harbour agree.
+    const gp = guardianAt(patrol, state.wardenTime != null ? state.wardenTime : state.time);
+    const gx = ox + (gp.x + 0.5) * cell;
+    const gy2 = oy + (gp.y + 0.5) * cell;
     ctx.fillStyle = PAL.vermilion;
     ctx.beginPath(); ctx.arc(gx, gy2, 4.4 * s, 0, 6.283); ctx.fill();
     ctx.strokeStyle = '#FFE8DC';
@@ -686,6 +724,8 @@ function drawTitle(ctx, state, view, t) {
 
 function drawPause(ctx, state, view) {
   const s = view.scale;
+  const enter = clamp((state.pauseAge || 0) / 0.35, 0, 1);
+  const enterEase = 1 - Math.pow(1 - enter, 3);
   ctx.fillStyle = 'rgba(6,18,30,0.62)';
   ctx.fillRect(0, 0, view.w, view.h);
   const cx = view.w / 2;
@@ -709,6 +749,7 @@ function drawPause(ctx, state, view) {
   button(ctx, state, 'restart', cx - 150 * s, y + 238 * s, 144 * s, 46 * s, 'Restart', s);
   button(ctx, state, 'levels', cx + 6 * s, y + 238 * s, 144 * s, 46 * s, 'All nights', s);
   toggleRow(ctx, state, view, cx, y + 302 * s);
+  ctx.restore();
 }
 
 function drawComplete(ctx, state, view, t) {
@@ -747,8 +788,9 @@ function drawComplete(ctx, state, view, t) {
   ctx.fillText(headline, cx, y + 86 * s);
   ctx.fillStyle = state.time <= state.level.par ? '#9FD8B4' : '#E8A37C';
   ctx.font = `700 ${25 * s}px Georgia, serif`;
+  const countUp = 1 - Math.pow(1 - clamp((state.completeAge || 0) / 0.9, 0, 1), 3);
   const scoreLine = state.runMode === 'endless'
-    ? `SCORE ${state.endlessScore}  (+${state.lastEndlessGain || 0})`
+    ? `SCORE ${Math.round(state.endlessScore * countUp)}  (+${state.lastEndlessGain || 0})`
     : state.runMode === 'trial'
       ? `TOTAL ${formatTime(state.trialTotal)}${state.trialStage >= 3 && state.progress.trialBest ? `  ·  BEST ${formatTime(state.progress.trialBest)}` : ''}`
       : `${formatTime(state.time)}  vs  PAR ${formatTime(state.level.par)}` +
@@ -776,9 +818,9 @@ function drawComplete(ctx, state, view, t) {
   }
   const rows = [
     ['Time', `${formatTime(state.time)}  (par ${formatTime(state.level.par)})`, state.time <= state.level.par],
-    ['Steps', `${state.steps}`, true],
+    ['Steps', `${Math.round(state.steps * countUp)}`, true],
     ['Oil flasks', `${state.oil} / ${state.level.oils.length}`, state.oil >= state.level.oils.length],
-    ['Charted', `${Math.round((state.explored.size / (state.level.w * state.level.h)) * 100)}%`, true],
+    ['Charted', `${Math.round((state.explored.size / (state.level.w * state.level.h)) * 100 * countUp)}%`, true],
     ['Falls · caught', `${state.falls || 0} · ${state.caught || 0}`, !(state.falls || state.caught)],
   ];
   rows.forEach(([label, value, good], i) => {

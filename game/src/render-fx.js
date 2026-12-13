@@ -156,20 +156,36 @@ function makeGrain() {
   return c;
 }
 
-// Paper grain + vignette: the print finish over the whole harbour.
+// Vignette over the world only (called before the HUD, so panels and
+// numbers stay crisp): corners fall to deep ink, the harbour centre —
+// keeper, beam, gate — keeps the light.
+export function drawVignette(ctx, view, reduceFlash) {
+  const { w, h } = view;
+  const vg = ctx.createRadialGradient(
+    w / 2, h * 0.46, Math.min(w, h) * 0.40,
+    w / 2, h * 0.52, Math.max(w, h) * 0.76);
+  vg.addColorStop(0, 'rgba(3,10,18,0)');
+  vg.addColorStop(0.72, 'rgba(3,10,18,0.10)');
+  vg.addColorStop(1, `rgba(3,10,18,${reduceFlash ? 0.36 : 0.50})`);
+  ctx.fillStyle = vg;
+  ctx.fillRect(0, 0, w, h);
+}
+
+// Paper grain: the print finish. The pattern is scaled by 1/dpr so a
+// grain pixel is one device pixel at any display density, not a
+// blurred 2x2 block on retina.
 export function drawFinish(ctx, view, reduceFlash) {
   const { w, h } = view;
   if (!grainCanvas) grainCanvas = makeGrain();
   ctx.save();
-  ctx.globalAlpha = 0.05;
+  ctx.globalAlpha = reduceFlash ? 0.025 : 0.04;
   ctx.globalCompositeOperation = 'overlay';
   const pattern = ctx.createPattern(grainCanvas, 'repeat');
+  const dpr = view.dpr || 1;
+  if (pattern && pattern.setTransform && dpr !== 1) {
+    pattern.setTransform(new DOMMatrix().scale(1 / dpr, 1 / dpr));
+  }
   ctx.fillStyle = pattern;
   ctx.fillRect(0, 0, w, h);
   ctx.restore();
-  const vg = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.42, w / 2, h / 2, Math.max(w, h) * 0.78);
-  vg.addColorStop(0, 'rgba(3,10,18,0)');
-  vg.addColorStop(1, `rgba(3,10,18,${reduceFlash ? 0.34 : 0.46})`);
-  ctx.fillStyle = vg;
-  ctx.fillRect(0, 0, w, h);
 }
