@@ -10,6 +10,7 @@
 
 import { cellAt } from './levels.js';
 import { clamp, lerp, makeRng } from './prng.js';
+import { guardianAt } from './guardian.js';
 
 export const PAL = {
   ink: '#0B1D2E',
@@ -35,18 +36,19 @@ export const PAL = {
 };
 
 // Fit the 20x13 board into the canvas so the harbour itself fills the
-// frame: about 90% of the width and 76% of the height at 1280x720, with
-// the HUD corners over open water and the lighthouse clear of the top.
+// frame edge to edge: the maze spans ~97% of the width at 1280x720 and
+// the dark-water corners shrink to slivers. The HUD rides over the
+// corners; the lighthouse and exit pillar stay clear of the top.
 export function makeView(w, h, level) {
   const scale = Math.min(w / 1180, h / 660);
   const sum = level.w + level.h;
-  const tw = Math.min((w * 0.90 * 2) / sum, (h * 0.76 * 4) / sum);
+  const tw = Math.min((w * 0.94 * 2) / sum, (h * 0.77 * 4) / sum);
   const th = tw / 2;
   const boardH = sum * th / 2;
   return {
     w, h, scale, tw, th,
-    ox: w / 2 - ((level.w - level.h) * tw / 4),
-    oy: h / 2 - boardH / 2 + 44 * scale,
+    ox: w / 2 - ((level.w - level.h) * tw / 4) - 18 * scale,
+    oy: h / 2 - boardH / 2 + 34 * scale,
   };
 }
 
@@ -810,12 +812,12 @@ function drawExitGate(ctx, state, view, x, y, t) {
   const c = project(view, x + 0.5, y + 0.5, 11);
   // A pillar of vermilion-tinged light: the exit is worth finding, and
   // findable, from anywhere in the harbour.
-  const pillar = ctx.createLinearGradient(0, c.y - 150 * s, 0, c.y);
+  const pillar = ctx.createLinearGradient(0, c.y - 215 * s, 0, c.y);
   pillar.addColorStop(0, 'rgba(226,84,60,0)');
   pillar.addColorStop(0.75, `rgba(246,205,140,${0.10 + glow * 0.12})`);
   pillar.addColorStop(1, `rgba(246,231,168,${0.20 + glow * 0.18})`);
   ctx.fillStyle = pillar;
-  ctx.fillRect(c.x - 13 * s, c.y - 150 * s, 26 * s, 150 * s);
+  ctx.fillRect(c.x - 17 * s, c.y - 215 * s, 34 * s, 215 * s);
   const halo = ctx.createRadialGradient(c.x, c.y - 34 * s, 2, c.x, c.y - 34 * s, 58 * s);
   halo.addColorStop(0, `rgba(246,205,140,${0.32 + glow * 0.25})`);
   halo.addColorStop(1, 'rgba(246,205,140,0)');
@@ -846,15 +848,15 @@ function drawExitGate(ctx, state, view, x, y, t) {
   ctx.fillRect(c.x - 24 * s, c.y - 47 * s, 48 * s, 4.5 * s);
   // Plaque.
   ctx.fillStyle = '#1C2E3E';
-  ctx.fillRect(c.x - 17 * s, c.y - 44 * s, 34 * s, 13 * s);
+  ctx.fillRect(c.x - 27 * s, c.y - 45 * s, 54 * s, 19 * s);
   ctx.strokeStyle = PAL.lampDeep;
-  ctx.lineWidth = 1.2 * s;
-  ctx.strokeRect(c.x - 17 * s, c.y - 44 * s, 34 * s, 13 * s);
+  ctx.lineWidth = 1.6 * s;
+  ctx.strokeRect(c.x - 27 * s, c.y - 45 * s, 54 * s, 19 * s);
   ctx.fillStyle = PAL.lamp;
-  ctx.font = `700 ${10.5 * s}px Georgia, serif`;
+  ctx.font = `700 ${15.5 * s}px Georgia, serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('EXIT', c.x, c.y - 37.2 * s);
+  ctx.fillText('EXIT', c.x, c.y - 35.2 * s);
   // Vermilion banner snapping in the harbour wind.
   const wave = Math.sin(t * 3.1) * 3 * s;
   poly(ctx, [
@@ -868,7 +870,7 @@ function drawCheckpoint(ctx, state, view, x, y, t) {
   const s = view.scale;
   const c = project(view, x + 0.5, y + 0.5, 11);
   ctx.strokeStyle = '#2C3A42';
-  ctx.lineWidth = 3.4 * s;
+  ctx.lineWidth = 4.6 * s;
   ctx.beginPath(); ctx.moveTo(c.x, c.y); ctx.lineTo(c.x, c.y - 34 * s); ctx.stroke();
   ctx.beginPath(); ctx.moveTo(c.x, c.y - 34 * s); ctx.quadraticCurveTo(c.x + 10 * s, c.y - 38 * s, c.x + 13 * s, c.y - 31 * s); ctx.stroke();
   const lampY = c.y - 25 * s;
@@ -932,6 +934,12 @@ function drawKeeper(ctx, state, view, t) {
   pool.addColorStop(1, 'rgba(246,231,168,0)');
   ctx.fillStyle = pool;
   ctx.fillRect(c.x - 52 * s, c.y - 60 * s, 104 * s, 104 * s);
+  // Gold ring under the keeper: YOU, here, unmistakable at any size.
+  ctx.strokeStyle = `rgba(246,231,168,${0.75 + 0.25 * Math.sin(t * 4)})`;
+  ctx.lineWidth = 2.8 * s;
+  ctx.beginPath();
+  ctx.ellipse(c.x, c.y + 2 * s, 16 * s, 6.6 * s, 0, 0, 6.283);
+  ctx.stroke();
   // Walking pose: gait phase locked to distance, stride envelope for
   // starting and stopping. Body bobs twice a cell and sways over the
   // stance foot; at rest it just breathes.
@@ -1010,22 +1018,22 @@ function drawKeeper(ctx, state, view, t) {
     { x: bodyX - 1 * s * face, y: bodyY - 19 * s },
   ], PAL.vermilion);
   ctx.beginPath();
-  ctx.moveTo(bodyX - 8.8 * s, bodyY - 5 * s);
-  ctx.quadraticCurveTo(bodyX - 8 * s, bodyY - 20 * s, bodyX, bodyY - 25 * s);
-  ctx.quadraticCurveTo(bodyX + 8 * s, bodyY - 20 * s, bodyX + 8.8 * s, bodyY - 5 * s);
-  ctx.quadraticCurveTo(bodyX, bodyY - 2 * s, bodyX - 8.8 * s, bodyY - 5 * s);
+  ctx.moveTo(bodyX - 11.4 * s, bodyY - 5 * s);
+  ctx.quadraticCurveTo(bodyX - 10.4 * s, bodyY - 24 * s, bodyX, bodyY - 30 * s);
+  ctx.quadraticCurveTo(bodyX + 10.4 * s, bodyY - 24 * s, bodyX + 11.4 * s, bodyY - 5 * s);
+  ctx.quadraticCurveTo(bodyX, bodyY - 2 * s, bodyX - 11.4 * s, bodyY - 5 * s);
   ctx.closePath();
   ctx.fillStyle = '#27455C';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(127,167,166,0.5)';
-  ctx.lineWidth = 1.3 * s;
+  ctx.strokeStyle = 'rgba(6,18,30,0.85)';
+  ctx.lineWidth = 2.2 * s;
   ctx.stroke();
   // Hood and face in lantern light.
-  const headY = bodyY - 27 * s;
+  const headY = bodyY - 32 * s;
   ctx.fillStyle = '#1E3648';
-  ctx.beginPath(); ctx.arc(bodyX, headY, 7.6 * s, 0, 6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(bodyX, headY, 9.2 * s, 0, 6.283); ctx.fill();
   ctx.fillStyle = '#E8C39A';
-  ctx.beginPath(); ctx.arc(bodyX + 1.6 * s * face, headY + 1.2 * s, 4.6 * s, 0, 6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(bodyX + 1.9 * s * face, headY + 1.4 * s, 5.6 * s, 0, 6.283); ctx.fill();
   ctx.fillStyle = '#22364A';
   ctx.beginPath(); ctx.arc(bodyX + 3.4 * s * face, headY + 0.6 * s, 1.05 * s, 0, 6.283); ctx.fill();
   // The lantern arm swings against the stride, like a walker's arm;
@@ -1060,6 +1068,193 @@ function drawKeeper(ctx, state, view, t) {
   ctx.restore();
   drawLeg(farFirst[0]);
   drawLeg(farFirst[1]);
+  if (state.mode === 'title') return;
+  // YOU tag floating over the keeper's hood.
+  ctx.font = `700 ${12.5 * s}px Georgia, serif`;
+  const youLabel = 'YOU';
+  const youW = ctx.measureText(youLabel).width + 16 * s;
+  const youX = bodyX - youW / 2;
+  const youY = bodyY - 66 * s + Math.sin(t * 2.6) * 1.6 * s;
+  ctx.fillStyle = 'rgba(10,26,40,0.92)';
+  ctx.beginPath();
+  ctx.roundRect(youX, youY, youW, 19 * s, 9 * s);
+  ctx.fill();
+  ctx.strokeStyle = PAL.lampDeep;
+  ctx.lineWidth = 1.5 * s;
+  ctx.stroke();
+  poly(ctx, [
+    { x: bodyX - 4 * s, y: youY + 19 * s },
+    { x: bodyX + 4 * s, y: youY + 19 * s },
+    { x: bodyX, y: youY + 25 * s },
+  ], 'rgba(10,26,40,0.92)');
+  ctx.fillStyle = PAL.lamp;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(youLabel, bodyX, youY + 10 * s);
+  ctx.textBaseline = 'alphabetic';
+}
+
+
+// The charted route: every cell the keeper has walked, drawn as a
+// thick gold road over the harbour so progress reads at thumbnail
+// size — where you came from, and how far the gate still is.
+function drawRoute(ctx, state, view) {
+  if (state.mode === 'title') return;
+  const route = state.route || [];
+  if (route.length < 2) return;
+  const s = view.scale;
+  const pts = route.map((cell) => project(view, cell.x + 0.5, cell.y + 0.5, 9));
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.shadowColor = 'rgba(246,205,120,0.85)';
+  ctx.shadowBlur = 9 * s;
+  ctx.strokeStyle = 'rgba(232,185,92,0.55)';
+  ctx.lineWidth = 11 * s;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (const pt of pts.slice(1)) ctx.lineTo(pt.x, pt.y);
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = 'rgba(255,240,190,0.92)';
+  ctx.lineWidth = 4.6 * s;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (const pt of pts.slice(1)) ctx.lineTo(pt.x, pt.y);
+  ctx.stroke();
+  // Footprint ticks along the road: motion evidence in a still.
+  ctx.fillStyle = 'rgba(255,248,214,0.95)';
+  for (let i = 1; i < pts.length; i++) {
+    const dx = pts[i].x - pts[i - 1].x;
+    const dy = pts[i].y - pts[i - 1].y;
+    const len = Math.hypot(dx, dy) || 1;
+    const side = i % 2 ? 1 : -1;
+    ctx.beginPath();
+    ctx.ellipse(pts[i].x - dy / len * 5 * s * side, pts[i].y + dx / len * 5 * s * side,
+      3.4 * s, 1.9 * s, Math.atan2(dy, dx), 0, 6.283);
+    ctx.fill();
+  }
+  // Start pin.
+  ctx.fillStyle = PAL.lamp;
+  ctx.beginPath(); ctx.arc(pts[0].x, pts[0].y, 4.4 * s, 0, 6.283); ctx.fill();
+  ctx.strokeStyle = '#7A5A20';
+  ctx.lineWidth = 1.4 * s;
+  ctx.stroke();
+  ctx.restore();
+}
+
+// The harbour warden: red coat, tall hat, swinging cudgel lantern.
+// His beat is drawn as a dashed red line so the danger zone — and
+// the gap you must time — is visible before he ever catches you.
+function drawGuardian(ctx, state, view, patrol, t) {
+  const s = view.scale;
+  const g = guardianAt(patrol, state.time);
+  const a = project(view, patrol.from[0] + 0.5, patrol.from[1] + 0.5, 9);
+  const b = project(view, patrol.to[0] + 0.5, patrol.to[1] + 0.5, 9);
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,120,90,0.9)';
+  ctx.lineWidth = 4 * s;
+  ctx.setLineDash([7 * s, 6 * s]);
+  ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+  ctx.setLineDash([]);
+  for (const end of [a, b]) {
+    ctx.fillStyle = 'rgba(226,84,60,0.8)';
+    ctx.beginPath(); ctx.arc(end.x, end.y, 3.6 * s, 0, 6.283); ctx.fill();
+  }
+  ctx.restore();
+  const lift = 8;
+  const c = project(view, g.x + 0.5, g.y + 0.5, lift);
+  // Vision cone: where he is looking is where the danger is.
+  const ahead = project(view, g.x + 0.5 + (patrol.to[0] - patrol.from[0]) * 0.001 + g.face * 1.9,
+    g.y + 0.5 + (patrol.to[1] - patrol.from[1]) * 0.001, lift);
+  const coneGrad = ctx.createRadialGradient(c.x, c.y, 4 * s, c.x, c.y, 74 * s);
+  coneGrad.addColorStop(0, 'rgba(226,84,60,0.34)');
+  coneGrad.addColorStop(1, 'rgba(226,84,60,0)');
+  ctx.fillStyle = coneGrad;
+  ctx.beginPath();
+  ctx.moveTo(c.x, c.y);
+  ctx.lineTo(ahead.x - 26 * s, ahead.y + 12 * s);
+  ctx.lineTo(ahead.x + 26 * s, ahead.y + 12 * s);
+  ctx.closePath(); ctx.fill();
+  const stride = Math.sin(state.time * 7.2) * 3.4 * s;
+  const bob = Math.abs(Math.sin(state.time * 7.2)) * 1.6 * s;
+  // Danger ring on his cell.
+  ctx.strokeStyle = `rgba(226,84,60,${0.55 + 0.3 * Math.sin(t * 5)})`;
+  ctx.lineWidth = 2.4 * s;
+  ctx.beginPath();
+  ctx.ellipse(c.x, c.y + 2 * s, 15 * s, 6 * s, 0, 0, 6.283);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(4,14,24,0.45)';
+  ctx.beginPath();
+  ctx.ellipse(c.x, c.y + 2 * s, 11 * s, 4.4 * s, 0, 0, 6.283);
+  ctx.fill();
+  // Boots mid-stride.
+  ctx.fillStyle = '#241812';
+  for (const side of [-1, 1]) {
+    ctx.beginPath();
+    ctx.ellipse(c.x + side * stride * g.face, c.y - Math.max(0, side * Math.cos(state.time * 7.2)) * 2 * s,
+      5 * s, 2.4 * s, 0, 0, 6.283);
+    ctx.fill();
+  }
+  const bodyY = c.y - bob;
+  // Red coat, bell-shaped like the keeper's cloak but unmistakably his.
+  ctx.beginPath();
+  ctx.moveTo(c.x - 12.4 * s, bodyY - 4 * s);
+  ctx.quadraticCurveTo(c.x - 11.2 * s, bodyY - 25 * s, c.x, bodyY - 31 * s);
+  ctx.quadraticCurveTo(c.x + 11.2 * s, bodyY - 25 * s, c.x + 12.4 * s, bodyY - 4 * s);
+  ctx.quadraticCurveTo(c.x, bodyY - 1 * s, c.x - 12.4 * s, bodyY - 4 * s);
+  ctx.closePath();
+  ctx.fillStyle = '#A83A28';
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(40,8,4,0.9)';
+  ctx.lineWidth = 2.2 * s;
+  ctx.stroke();
+  // Brass buttons and belt.
+  ctx.fillStyle = PAL.lampDeep;
+  for (let i = 0; i < 3; i++) {
+    ctx.beginPath(); ctx.arc(c.x, bodyY - (20 - i * 5) * s, 1.5 * s, 0, 6.283); ctx.fill();
+  }
+  ctx.fillRect(c.x - 8.6 * s, bodyY - 11 * s, 17.2 * s, 2.6 * s);
+  // Head, tall hat with a vermilion band.
+  const headY = bodyY - 34 * s;
+  ctx.fillStyle = '#E8C39A';
+  ctx.beginPath(); ctx.arc(c.x + 1.4 * s * g.face, headY, 5 * s, 0, 6.283); ctx.fill();
+  ctx.fillStyle = '#22364A';
+  ctx.beginPath(); ctx.arc(c.x + 3.2 * s * g.face, headY - 0.4 * s, 1.05 * s, 0, 6.283); ctx.fill();
+  ctx.fillStyle = '#1C2E3E';
+  ctx.fillRect(c.x - 6.4 * s, headY - 15 * s, 12.8 * s, 11 * s);
+  ctx.fillRect(c.x - 8.6 * s, headY - 5.4 * s, 17.2 * s, 2.4 * s);
+  ctx.fillStyle = PAL.vermilion;
+  ctx.fillRect(c.x - 6.4 * s, headY - 8.4 * s, 12.8 * s, 3 * s);
+  // Cudgel arm swinging against the stride.
+  const handX = c.x + 8.6 * s * g.face;
+  const handY = bodyY - 16 * s + Math.sin(state.time * 7.2) * 2.4 * s;
+  ctx.strokeStyle = '#5C4632';
+  ctx.lineWidth = 3 * s;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(c.x + 5 * s * g.face, bodyY - 20 * s);
+  ctx.lineTo(handX, handY);
+  ctx.lineTo(handX + 5 * s * g.face, handY - 8 * s);
+  ctx.stroke();
+  // WARDEN label, same language as the keeper's YOU tag.
+  ctx.font = `700 ${11 * s}px Georgia, serif`;
+  const label = 'WARDEN';
+  const tw = ctx.measureText(label).width + 14 * s;
+  const lx = c.x - tw / 2;
+  const ly = headY - 34 * s;
+  ctx.fillStyle = 'rgba(120,28,18,0.92)';
+  ctx.beginPath();
+  ctx.roundRect(lx, ly, tw, 17 * s, 8 * s);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,190,160,0.8)';
+  ctx.lineWidth = 1.2 * s;
+  ctx.stroke();
+  ctx.fillStyle = '#FFE8DC';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, c.x, ly + 9 * s);
+  ctx.textBaseline = 'alphabetic';
 }
 
 function drawBuoy(ctx, view, buoy, t) {
@@ -1106,8 +1301,8 @@ function drawBeam(ctx, state, view, t) {
     const w1 = (26 + seg.energy * 30) * s;
     const vis = seg.fromLens ? seg.energy : Math.min(1, seg.energy * 1.9);
     const grad = ctx.createLinearGradient(start.x, start.y, end.x, end.y);
-    grad.addColorStop(0, `rgba(246,231,168,${0.34 * vis + 0.10})`);
-    grad.addColorStop(0.55, `rgba(246,219,150,${0.16 * vis + 0.04})`);
+    grad.addColorStop(0, `rgba(246,231,168,${0.23 * vis + 0.07})`);
+    grad.addColorStop(0.55, `rgba(246,219,150,${0.11 * vis + 0.03})`);
     grad.addColorStop(1, 'rgba(246,219,150,0)');
     poly(ctx, [
       { x: start.x + nx * w0, y: start.y + ny * w0 },
@@ -1117,10 +1312,10 @@ function drawBeam(ctx, state, view, t) {
     ], grad);
     // Bright core.
     const core = ctx.createLinearGradient(start.x, start.y, end.x, end.y);
-    core.addColorStop(0, `rgba(255,248,214,${0.4 * vis + 0.12})`);
+    core.addColorStop(0, `rgba(255,248,214,${0.26 * vis + 0.08})`);
     core.addColorStop(1, 'rgba(255,248,214,0)');
     ctx.strokeStyle = core;
-    ctx.lineWidth = 5.5 * s;
+    ctx.lineWidth = 4 * s;
     ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(start.x, start.y); ctx.lineTo(end.x, end.y); ctx.stroke();
     // Dust and fog motes drifting inside the light.
@@ -1193,6 +1388,8 @@ export function drawWorld(ctx, state, view, t) {
     }
   }
 
+  drawRoute(ctx, state, view);
+
   const entities = [];
   for (const boat of state.decor.boats) {
     entities.push({ depth: boat.x + boat.y, draw: () => drawSailBoat(ctx, state, view, boat.x - 0.5, boat.y - 0.5, t, boat) });
@@ -1222,6 +1419,10 @@ export function drawWorld(ctx, state, view, t) {
         entities.push({ depth: depth + 0.1, draw: () => drawOilFlask(ctx, view, x, y, t, glow) });
       }
     }
+  }
+  for (const patrol of state.guardians || []) {
+    const g = guardianAt(patrol, state.time);
+    entities.push({ depth: g.x + g.y + 0.55, draw: () => drawGuardian(ctx, state, view, patrol, t) });
   }
   entities.push({
     depth: state.keeper.rx + state.keeper.ry + 0.6,

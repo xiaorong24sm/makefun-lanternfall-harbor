@@ -201,6 +201,13 @@ export class HarbourAudio {
     this.tone(196, { type: 'triangle', dur: 1.1, gain: 0.06, delay: 0.16 });
   }
 
+  alarm() {
+    // Caught by the warden: two hard brass notes, no splash.
+    this.tone(466, { type: 'square', dur: 0.16, gain: 0.045 });
+    this.tone(466, { type: 'square', dur: 0.22, gain: 0.045, delay: 0.18 });
+    this.tone(233, { type: 'triangle', dur: 0.5, gain: 0.06, delay: 0.05, slideTo: 175 });
+  }
+
   fail() {
     // Falling in: a descending sigh under the splash.
     this.tone(392, { type: 'triangle', dur: 0.55, gain: 0.06, slideTo: 196 });

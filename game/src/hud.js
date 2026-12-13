@@ -51,6 +51,18 @@ function lampIcon(ctx, x, y, r, lit, s) {
   ctx.strokeStyle = lit ? PAL.lampDeep : 'rgba(127,167,166,0.6)';
   ctx.lineWidth = 1.4 * s;
   ctx.stroke();
+  if (lit) { // flame teardrop inside the glass
+    ctx.fillStyle = '#FFF3C4';
+    ctx.beginPath();
+    ctx.moveTo(x, y - r * 0.62);
+    ctx.quadraticCurveTo(x + r * 0.34, y - r * 0.05, x + r * 0.2, y + r * 0.34);
+    ctx.quadraticCurveTo(x, y + r * 0.52, x - r * 0.2, y + r * 0.34);
+    ctx.quadraticCurveTo(x - r * 0.34, y - r * 0.05, x, y - r * 0.62);
+    ctx.fill();
+  }
+  ctx.strokeStyle = '#22364A';
+  ctx.lineWidth = 1.6 * s;
+  ctx.beginPath(); ctx.arc(x, y - r * 1.32, r * 0.42, Math.PI, 0); ctx.stroke();
   ctx.fillStyle = '#22364A';
   ctx.fillRect(x - r * 0.8, y - r * 1.35, r * 1.6, r * 0.4);
   ctx.fillRect(x - r * 0.8, y + r * 0.95, r * 1.6, r * 0.35);
@@ -82,8 +94,8 @@ function drawLevelPlate(ctx, state, view) {
   const s = view.scale;
   const x = 18 * s;
   const y = 16 * s;
-  const w = 352 * s;
-  const h = 92 * s;
+  const w = 304 * s;
+  const h = 80 * s;
   panel(ctx, x, y, w, h, s);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
@@ -92,80 +104,129 @@ function drawLevelPlate(ctx, state, view) {
   ctx.fillText(`LANTERNFALL HARBOR · NIGHT ${state.level.index + 1} OF ${LEVELS.length}`, x + 16 * s, y + 24 * s);
   ctx.fillStyle = PAL.paper;
   ctx.font = `700 ${(state.level.name.length > 18 ? 23 : 27) * s}px Georgia, serif`;
-  ctx.fillText(state.level.name, x + 16 * s, y + 54 * s);
+  ctx.fillText(state.level.name, x + 16 * s, y + 50 * s);
   ctx.fillStyle = 'rgba(214,226,224,0.9)';
   ctx.font = `italic ${13.5 * s}px Georgia, serif`;
-  ctx.fillText(`${state.level.sub} · par ${formatTime(state.level.par)} · afterglow ${state.residualMax.toFixed(1)}s`, x + 16 * s, y + 78 * s);
+  ctx.fillText(`${state.level.sub} · par ${formatTime(state.level.par)}`, x + 16 * s, y + 70 * s);
 }
 
-function drawKeepersLog(ctx, state, view, t = 0) {
+// Objective banner, top centre: the whole game in one readable line —
+// light the road, reach the gate — with the run's progress under it.
+function drawObjective(ctx, state, view, t = 0) {
   const s = view.scale;
-  const w = 248 * s;
-  const h = 132 * s;
-  const x = 18 * s;
-  const y = view.h - h - 18 * s;
+  const w = 520 * s;
+  const h = 66 * s;
+  const x = view.w / 2 - w / 2;
+  const y = 14 * s;
   panel(ctx, x, y, w, h, s);
-  ctx.textAlign = 'left';
-  ctx.fillStyle = PAL.fog;
-  ctx.font = `600 ${11 * s}px Georgia, serif`;
-  ctx.fillText("KEEPER'S LOG", x + 16 * s, y + 23 * s);
-  // Timer, big and unmissable: this run is timed. In the last 10% before
-  // par it pulses amber-red; over par it settles to a steady ember.
-  const urgent = state.urgent && state.mode === 'playing';
-  const pulse = urgent ? 0.5 + 0.5 * Math.sin(t * 9) : 0;
-  ctx.fillStyle = urgent ? (pulse > 0.5 ? '#FF9A6B' : '#E2543C')
-    : state.time > state.level.par ? '#E8A37C' : PAL.paper;
-  ctx.font = `700 ${(34 + pulse * 3) * s}px Georgia, serif`;
-  ctx.fillText(formatTime(state.time), x + 16 * s, y + 60 * s);
-  if (urgent) {
-    ctx.strokeStyle = `rgba(226,84,60,${0.35 + pulse * 0.5})`;
-    ctx.lineWidth = 2.2 * s;
-    ctx.beginPath();
-    ctx.roundRect(x + 2 * s, y + 2 * s, w - 4 * s, h - 4 * s, 9 * s);
-    ctx.stroke();
-  }
-  ctx.fillStyle = PAL.fog;
-  ctx.font = `600 ${11 * s}px Georgia, serif`;
-  ctx.fillText('TIME', x + 150 * s, y + 42 * s);
-  ctx.fillStyle = state.urgent && state.mode === 'playing' ? '#FF9A6B'
-    : state.time <= state.level.par ? '#9FD8B4' : '#E8A37C';
-  ctx.font = `700 ${15 * s}px Georgia, serif`;
-  ctx.fillText(state.urgent && state.mode === 'playing' ? 'last light!'
-    : state.time <= state.level.par ? 'under par' : 'over par', x + 150 * s, y + 60 * s);
-  // Steps and oil: this run is counted, twice over.
+  ctx.textAlign = 'center';
   ctx.fillStyle = PAL.paper;
   ctx.font = `700 ${21 * s}px Georgia, serif`;
-  ctx.fillText(`${state.steps}`, x + 16 * s, y + 92 * s);
-  ctx.fillText(`${state.oil} / ${state.level.oils.length}`, x + 104 * s, y + 92 * s);
-  ctx.fillStyle = PAL.fog;
-  ctx.font = `600 ${10.5 * s}px Georgia, serif`;
-  ctx.fillText('STEPS', x + 16 * s, y + 108 * s);
-  ctx.fillText('OIL FLASKS', x + 104 * s, y + 108 * s);
-  // Oil flask glyph beside the count.
-  ctx.fillStyle = 'rgba(196,124,44,0.95)';
+  const warden = (state.guardians || []).length > 0;
+  ctx.fillText(warden ? 'Light the road \u2192 dodge the WARDEN \u2192 reach EXIT'
+    : 'Light the road \u2192 reach the EXIT gate', view.w / 2, y + 29 * s);
+  // Progress: charted share of the harbour, as a gold bar with %.
+  const pct = Math.round((state.explored.size / (state.level.w * state.level.h)) * 100);
+  const barW = w - 64 * s;
+  const barX = view.w / 2 - barW / 2;
+  ctx.fillStyle = 'rgba(127,167,166,0.28)';
   ctx.beginPath();
-  ctx.ellipse(x + 92 * s, y + 85 * s, 5 * s, 6.4 * s, 0, 0, 6.283);
-  ctx.fill();
-  ctx.fillStyle = '#C8A878';
-  ctx.fillRect(x + 89.6 * s, y + 75 * s, 4.8 * s, 4 * s);
-  // Afterglow meter: how long a bridge survives without the beam.
-  const frac = clamp(state.residualMax / 12, 0, 1);
-  ctx.fillStyle = 'rgba(127,167,166,0.25)';
-  ctx.beginPath();
-  ctx.roundRect(x + 16 * s, y + h - 17 * s, w - 32 * s, 5 * s, 2.5 * s);
+  ctx.roundRect(barX, y + 42 * s, barW, 9 * s, 4.5 * s);
   ctx.fill();
   ctx.fillStyle = PAL.lampDeep;
   ctx.beginPath();
-  ctx.roundRect(x + 16 * s, y + h - 17 * s, (w - 32 * s) * frac, 5 * s, 2.5 * s);
+  ctx.roundRect(barX, y + 42 * s, barW * Math.max(pct, 2) / 100, 9 * s, 4.5 * s);
   ctx.fill();
+  void t;
+}
+
+// Stat bricks along the bottom: TIME / PAR / STEPS / OIL / CHARTED as
+// big numbers a thumbnail can read. Urgency pulses the TIME brick.
+function drawStatBricks(ctx, state, view, t = 0) {
+  const s = view.scale;
+  const pct = Math.round((state.explored.size / (state.level.w * state.level.h)) * 100);
+  const urgent = state.urgent && state.mode === 'playing';
+  const pulse = urgent ? 0.5 + 0.5 * Math.sin(t * 9) : 0;
+  const bricks = [
+    ['TIME', formatTime(state.time),
+      urgent ? (pulse > 0.5 ? '#FF9A6B' : '#E2543C')
+        : state.time > state.level.par ? '#E8A37C' : PAL.paper,
+      urgent ? 'last light!' : state.time <= state.level.par ? 'under par' : 'over par'],
+    ['PAR', formatTime(state.level.par), PAL.paper, 'beat it: +1 lamp'],
+    ['STEPS', `${state.steps}`, PAL.paper, 'counted'],
+    ['OIL', `${state.oil} / ${state.level.oils.length}`, PAL.lamp,
+      state.oil >= state.level.oils.length ? 'all flasks: +1 lamp' : 'flasks lengthen glow'],
+    ['CHARTED', `${pct}%`, PAL.lamp, 'map fills as you walk'],
+  ];
+  const bw = 152 * s;
+  const gap = 8 * s;
+  const h = 70 * s;
+  let x = 16 * s;
+  const y = view.h - h - 14 * s;
+  for (const [label, value, colour, sub] of bricks) {
+    panel(ctx, x, y, bw, h, s);
+    if (label === 'TIME' && urgent) {
+      ctx.strokeStyle = `rgba(226,84,60,${0.4 + pulse * 0.55})`;
+      ctx.lineWidth = 2.6 * s;
+      ctx.beginPath();
+      ctx.roundRect(x + 2 * s, y + 2 * s, bw - 4 * s, h - 4 * s, 9 * s);
+      ctx.stroke();
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = PAL.fog;
+    ctx.font = `700 ${12 * s}px Georgia, serif`;
+    ctx.fillText(label === 'TIME' && urgent ? 'TIME \u00b7 LAST LIGHT!' : label, x + 14 * s, y + 23 * s);
+    ctx.fillStyle = colour;
+    ctx.font = `700 ${34 * s}px Georgia, serif`;
+    ctx.fillText(value, x + 14 * s, y + 57 * s);
+    void sub;
+    x += bw + gap;
+  }
+}
+
+// Tools row above the bricks: every system the game has, laid out
+// with its key and count, so depth is visible before it is played.
+function drawToolsRow(ctx, state, view) {
+  const s = view.scale;
+  const warden = (state.guardians || []).length > 0;
+  const tools = [
+    ['BEAM', 'mouse / Q E'],
+    ['WALK', 'WASD / click'],
+    ['UNDO', `U \u00b7 ${state.undoStack.length}`],
+    ['AFTERGLOW', `${state.residualMax.toFixed(1)}s`],
+    warden ? ['WARDEN', state.caught ? `caught x${state.caught}` : 'on patrol!'] : ['RESTART', 'R'],
+  ];
+  const bw = 152 * s;
+  const gap = 8 * s;
+  const h = 46 * s;
+  let x = 16 * s;
+  const y = view.h - 70 * s - 14 * s - h - 8 * s;
+  for (const [label, value] of tools) {
+    const danger = label === 'WARDEN';
+    panel(ctx, x, y, bw, h, s);
+    if (danger) {
+      ctx.fillStyle = 'rgba(168,58,40,0.35)';
+      ctx.beginPath();
+      ctx.roundRect(x + 2 * s, y + 2 * s, bw - 4 * s, h - 4 * s, 8 * s);
+      ctx.fill();
+    }
+    ctx.textAlign = 'left';
+    ctx.fillStyle = danger ? '#FFB59A' : PAL.fog;
+    ctx.font = `700 ${11 * s}px Georgia, serif`;
+    ctx.fillText(label, x + 11 * s, y + 18 * s);
+    ctx.fillStyle = danger ? '#FFE8DC' : PAL.paper;
+    ctx.font = `700 ${14.5 * s}px Georgia, serif`;
+    ctx.fillText(value, x + 11 * s, y + 37 * s);
+    x += bw + gap;
+  }
 }
 
 function drawChart(ctx, state, view, t) {
   const s = view.scale;
   const level = state.level;
-  const cell = Math.min(14, 196 / level.w) * s;
+  const cell = Math.min(12, 196 / level.w) * s;
   const w = level.w * cell + 28 * s;
-  const h = level.h * cell + 52 * s;
+  const h = level.h * cell + 76 * s;
   const x = view.w - w - 18 * s;
   const y = view.h - h - 18 * s;
   panel(ctx, x, y, w, h, s);
@@ -174,14 +235,17 @@ function drawChart(ctx, state, view, t) {
   const pct = Math.round((exploredCount / total) * 100);
   ctx.textAlign = 'left';
   ctx.fillStyle = PAL.fog;
-  ctx.font = `600 ${11 * s}px Georgia, serif`;
-  ctx.fillText('HARBOUR CHART', x + 14 * s, y + 22 * s);
-  ctx.textAlign = 'right';
+  ctx.font = `700 ${11.5 * s}px Georgia, serif`;
+  ctx.fillText('HARBOUR CHART', x + 14 * s, y + 20 * s);
   ctx.fillStyle = PAL.lamp;
-  ctx.font = `700 ${13 * s}px Georgia, serif`;
-  ctx.fillText(`${pct}% charted`, x + w - 14 * s, y + 22 * s);
+  ctx.font = `700 ${25 * s}px Georgia, serif`;
+  ctx.fillText(`${pct}%`, x + 14 * s, y + 47 * s);
+  const pctW = ctx.measureText(`${pct}%`).width;
+  ctx.fillStyle = 'rgba(214,226,224,0.9)';
+  ctx.font = `italic ${12 * s}px Georgia, serif`;
+  ctx.fillText('charted', x + 14 * s + pctW + 8 * s, y + 47 * s);
   const ox = x + 14 * s;
-  const oy = y + 32 * s;
+  const oy = y + 56 * s;
   for (let cy = 0; cy < level.h; cy++) {
     for (let cx = 0; cx < level.w; cx++) {
       const key = cy * level.w + cx;
@@ -218,6 +282,33 @@ function drawChart(ctx, state, view, t) {
       }
     }
   }
+  // Gold route on the chart, same road as the world view.
+  if ((state.route || []).length > 1) {
+    ctx.strokeStyle = 'rgba(255,240,190,0.95)';
+    ctx.lineWidth = 2.6 * s;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    state.route.forEach((cellPos, i) => {
+      const px = ox + (cellPos.x + 0.5) * cell;
+      const py = oy + (cellPos.y + 0.5) * cell;
+      if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+  }
+  // Warden marker on the chart.
+  for (const patrol of state.guardians || []) {
+    const span = Math.hypot(patrol.to[0] - patrol.from[0], patrol.to[1] - patrol.from[1]) || 1;
+    const leg = span / 0.72;
+    const cyc = ((state.time / leg + (patrol.phase || 0)) % 2 + 2) % 2;
+    const f = cyc < 1 ? cyc : 2 - cyc;
+    const gx = ox + (patrol.from[0] + (patrol.to[0] - patrol.from[0]) * f + 0.5) * cell;
+    const gy2 = oy + (patrol.from[1] + (patrol.to[1] - patrol.from[1]) * f + 0.5) * cell;
+    ctx.fillStyle = PAL.vermilion;
+    ctx.beginPath(); ctx.arc(gx, gy2, 4.4 * s, 0, 6.283); ctx.fill();
+    ctx.strokeStyle = '#FFE8DC';
+    ctx.lineWidth = 1.3 * s;
+    ctx.stroke();
+  }
   // Keeper marker, pulsing; exit ring so the goal survives at a glance.
   const kx = ox + (state.keeper.rx + 0.5) * cell;
   const ky = oy + (state.keeper.ry + 0.5) * cell;
@@ -249,13 +340,12 @@ function drawChart(ctx, state, view, t) {
   ctx.textAlign = 'left';
   ctx.fillStyle = 'rgba(214,226,224,0.75)';
   ctx.font = `italic ${11.5 * s}px Georgia, serif`;
-  ctx.fillText('fog lifts where you walk', x + 14 * s, y + h - 12 * s);
 }
 
 function drawControlsHint(ctx, state, view) {
   const s = view.scale;
-  const w = 336 * s;
-  const h = 74 * s;
+  const w = 196 * s;
+  const h = 80 * s;
   const x = view.w - w - 18 * s;
   const y = 16 * s;
   panel(ctx, x, y, w, h, s);
@@ -268,11 +358,9 @@ function drawControlsHint(ctx, state, view) {
   ctx.fillStyle = PAL.fog;
   ctx.font = `600 ${10.5 * s}px Georgia, serif`;
   ctx.fillText('FINISH · OIL · PAR', x + 16 * s, y + 62 * s);
-  ctx.fillStyle = 'rgba(214,226,224,0.9)';
-  ctx.font = `${12.5 * s}px Georgia, serif`;
-  ctx.fillText('Mouse / Q·E aim beam', x + 150 * s, y + 28 * s);
-  ctx.fillText('WASD / click move · U undo', x + 150 * s, y + 47 * s);
-  ctx.fillText('R restart · Esc pause · M mute', x + 150 * s, y + 66 * s);
+  ctx.fillStyle = PAL.lamp;
+  ctx.font = `700 ${15 * s}px Georgia, serif`;
+  ctx.fillText(`${lamps} / 3`, x + 128 * s, y + 36 * s);
 }
 
 function drawTeachBanner(ctx, state, view) {
@@ -281,7 +369,7 @@ function drawTeachBanner(ctx, state, view) {
   const w = Math.min(620 * s, view.w - 560 * s);
   if (w < 300 * s) return;
   const x = (view.w - w) / 2;
-  const y = view.h - 96 * s;
+  const y = view.h - 232 * s;
   ctx.save();
   ctx.globalAlpha = clamp(state.teachFade, 0, 1);
   panel(ctx, x, y, w, 72 * s, s);
@@ -333,6 +421,9 @@ function drawTitle(ctx, state, view, t) {
   ctx.fillStyle = 'rgba(6,18,30,0.55)';
   ctx.fillRect(0, 0, view.w, view.h);
   const cx = view.w / 2;
+  ctx.fillStyle = 'rgba(8,22,36,0.78)';
+  ctx.beginPath(); ctx.roundRect(cx - 440 * s, 52 * s, 880 * s, 252 * s, 14 * s); ctx.fill();
+  ctx.strokeStyle = 'rgba(232,185,92,0.45)'; ctx.lineWidth = 1.4 * s; ctx.stroke();
   ctx.textAlign = 'center';
   ctx.fillStyle = PAL.fog;
   ctx.font = `600 ${14 * s}px Georgia, serif`;
@@ -350,6 +441,10 @@ function drawTitle(ctx, state, view, t) {
     'lay the road, walk it before the afterglow dies — through mirrors, sail-shadow, fog and storm, ' +
     'to the vermilion gate.',
     cx, 232 * s, 780 * s, 25 * s, 3);
+  // Volume strip: the size of the game, in numbers, before you start.
+  ctx.fillStyle = PAL.lamp;
+  ctx.font = `700 ${17 * s}px Georgia, serif`;
+  ctx.fillText('18 NIGHTS  \u00b7  20\u00d713 MAZES  \u00b7  8 WARDEN PATROLS  \u00b7  54 LAMPS TO EARN', cx, 288 * s);
   button(ctx, state, 'play', cx - 130 * s, 308 * s, 260 * s, 50 * s, 'Begin the watch', s, true);
   // Level grid: eighteen nights, lamps earned, locked nights fogged.
   const cols = 6;
@@ -380,16 +475,19 @@ function drawTitle(ctx, state, view, t) {
     ctx.textAlign = 'left';
     ctx.fillStyle = unlocked ? PAL.paper : 'rgba(160,182,182,0.6)';
     const label = `${i + 1}. ${level.name.replace(/^The /, '')}`;
-    let labelSize = 14.5;
-    ctx.font = `700 ${labelSize * s}px Georgia, serif`;
-    while (ctx.measureText(label).width > bw - 16 * s && labelSize > 9.5) {
-      labelSize -= 0.5;
-      ctx.font = `700 ${labelSize * s}px Georgia, serif`;
+    ctx.font = `700 ${13.5 * s}px Georgia, serif`;
+    if (ctx.measureText(label).width > bw - 16 * s) {
+      const cut = label.lastIndexOf(' ', Math.ceil(label.length / 2) + 4);
+      ctx.fillText(label.slice(0, cut), bx + 10 * s, by + 17 * s);
+      ctx.fillText(label.slice(cut + 1), bx + 10 * s, by + 31 * s);
+    } else {
+      ctx.fillText(label, bx + 10 * s, by + 21 * s);
     }
-    ctx.fillText(label, bx + 10 * s, by + 21 * s);
     const lamps = state.progress.lamps[i] || 0;
+    const wrapped = ctx.measureText(label).width > bw - 16 * s;
     for (let j = 0; j < 3; j++) {
-      lampIcon(ctx, bx + 20 * s + j * 26 * s, by + 37 * s, 6.5 * s, unlocked && j < lamps, s);
+      lampIcon(ctx, bx + (wrapped ? 74 : 20) * s + j * (wrapped ? 17 : 26) * s,
+        by + (wrapped ? 40 : 37) * s, (wrapped ? 5 : 6.5) * s, unlocked && j < lamps, s);
     }
     if (!unlocked) {
       ctx.fillStyle = 'rgba(186,208,206,0.75)';
@@ -412,7 +510,7 @@ function drawPause(ctx, state, view) {
   ctx.fillRect(0, 0, view.w, view.h);
   const cx = view.w / 2;
   const w = 520 * s;
-  const h = 392 * s;
+  const h = 424 * s;
   const x = cx - w / 2;
   const y = view.h / 2 - h / 2;
   panel(ctx, x, y, w, h, s);
@@ -431,11 +529,11 @@ function drawPause(ctx, state, view) {
 
 function drawComplete(ctx, state, view, t) {
   const s = view.scale;
-  ctx.fillStyle = 'rgba(6,18,30,0.34)';
+  ctx.fillStyle = 'rgba(6,18,30,0.58)';
   ctx.fillRect(0, 0, view.w, view.h);
   const cx = view.w / 2;
   const w = 560 * s;
-  const h = 430 * s;
+  const h = 424 * s;
   const x = cx - w / 2;
   const y = view.h / 2 - h / 2;
   panel(ctx, x, y, w, h, s);
@@ -446,12 +544,17 @@ function drawComplete(ctx, state, view, t) {
   ctx.fillStyle = PAL.paper;
   ctx.font = `700 ${40 * s}px Georgia, serif`;
   ctx.fillText(state.level.dawn ? 'Dawn, keeper.' : 'The gate is reached', cx, y + 90 * s);
+  // The score, priced: your time against par, big enough to read.
+  ctx.fillStyle = state.time <= state.level.par ? '#9FD8B4' : '#E8A37C';
+  ctx.font = `700 ${26 * s}px Georgia, serif`;
+  ctx.fillText(`${formatTime(state.time)}  vs  PAR ${formatTime(state.level.par)}` +
+    (state.time <= state.level.par ? '  \u2014  beaten' : '  \u2014  missed'), cx, y + 122 * s);
   // Lamps light one by one with an overshoot pop.
   for (let i = 0; i < 3; i++) {
     const lit = i < state.earnedLamps;
     const popT = clamp((state.completeAge - 0.35 - i * 0.32) / 0.3, 0, 1);
     const r = 25 * s * (lit ? 0.4 + 0.6 * popT + Math.sin(popT * Math.PI) * 0.18 : 1);
-    lampIcon(ctx, cx - 86 * s + i * 86 * s, y + 152 * s, r, lit && popT > 0, s);
+    lampIcon(ctx, cx - 86 * s + i * 86 * s, y + 176 * s, r, lit && popT > 0, s);
   }
   ctx.font = `${17 * s}px Georgia, serif`;
   const rows = [
@@ -461,7 +564,7 @@ function drawComplete(ctx, state, view, t) {
     ['Charted', `${Math.round((state.explored.size / (state.level.w * state.level.h)) * 100)}%`, true],
   ];
   rows.forEach(([label, value, good], i) => {
-    const ry = y + 214 * s + i * 34 * s;
+    const ry = y + 222 * s + i * 31 * s;
     ctx.textAlign = 'left';
     ctx.fillStyle = PAL.fog;
     ctx.font = `600 ${15 * s}px Georgia, serif`;
@@ -497,7 +600,9 @@ export function drawHud(ctx, state, view, t) {
     return;
   }
   drawLevelPlate(ctx, state, view);
-  drawKeepersLog(ctx, state, view, t);
+  drawObjective(ctx, state, view, t);
+  drawStatBricks(ctx, state, view, t);
+  drawToolsRow(ctx, state, view);
   drawChart(ctx, state, view, t);
   drawControlsHint(ctx, state, view);
   drawTeachBanner(ctx, state, view);

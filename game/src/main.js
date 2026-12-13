@@ -15,6 +15,7 @@ import { makeView, drawWorld, makeDecor, unproject, project } from './render-wor
 import { drawHud, formatTime } from './hud.js';
 import { Particles, Popups, drawRain, drawFinish } from './render-fx.js';
 import { HarbourAudio } from './audio.js';
+import { guardiansForLevel, guardianAt, guardianCatches } from './guardian.js';
 import { clamp, lerp, angleDelta } from './prng.js';
 
 const canvas = document.getElementById('game');
@@ -92,6 +93,10 @@ const state = {
   steps: 0,
   time: 0,
   checkpoint: null,
+  route: [],            // charted route: every cell walked, drawn gold
+  guardians: [],        // warden patrols on this night (see guardian.js)
+  caught: 0,            // times marched back by a warden
+  catchGrace: 0,        // seconds of grace after a catch / splash
   undoStack: [],
   fogBlobs: [],
   teachFade: 0,
@@ -239,6 +244,10 @@ function startLevel(index, mode = 'playing') {
   };
   resetKeeperAnim();
   state.checkpoint = { ...state.level.start };
+  state.route = [{ ...state.level.start }];
+  state.guardians = guardiansForLevel(state.level.index);
+  state.caught = 0;
+  state.catchGrace = 0;
   state.residualMax = state.level.residual;
   state.residual = new Map();
   state.explored = new Set();
@@ -266,7 +275,8 @@ function startLevel(index, mode = 'playing') {
   exploreAround(state.level.exit.x, state.level.exit.y, 1.2); // the gate glows: charted from afar
   updateBeam();
   updateLampPreview();
-  announce(`${state.level.name}. ${state.level.teach}`);
+  announce(`${state.level.name}. ${state.level.teach}` +
+    (state.guardians.length ? ' A red warden patrols the road: time the gap, or be marched back to the lamp.' : ''));
 }
 
 function updateLampPreview() {
@@ -283,6 +293,7 @@ function snapshot() {
     oilsTaken: [...state.oilsTaken],
     residualMax: state.residualMax,
     checkpoint: { ...state.checkpoint },
+    routeLength: state.route.length,
   };
 }
 
@@ -365,6 +376,7 @@ function tryMove(dx, dy, chained = false) {
   state.keeperAnim.dirY = dy;
   state.keeper.x = nx;
   state.keeper.y = ny;
+  state.route.push({ x: nx, y: ny });
   state.steps++;
   const ch = cellAt(state.level, nx, ny);
   state.keeperOnBridge = BRIDGE.has(ch);
@@ -513,6 +525,7 @@ function undo() {
   state.oilsTaken = new Set(snap.oilsTaken);
   state.residualMax = snap.residualMax;
   state.checkpoint = snap.checkpoint;
+  if (snap.routeLength) state.route.length = snap.routeLength;
   audio.uiClick();
   updateLampPreview();
 }
@@ -532,12 +545,41 @@ function fallInHarbour() {
   state.keeper.rx = state.checkpoint.x;
   state.keeper.ry = state.checkpoint.y;
   resetKeeperAnim();
+  state.catchGrace = 3;
+  state.route.push({ ...state.checkpoint });
   state.keeperSquashVel -= 0.6;
   state.lanternVel += 1.2;
   state.keeperOnBridge = false;
   exploreAround(state.keeper.x, state.keeper.y);
   updateLampPreview();
   announce('The bridge melted under you. Back to the last lamp, plus five seconds.');
+}
+
+// Marched back by the warden: same price as falling in (+5s, back to
+// the checkpoint lamp), different story. Grace time afterwards so a
+// patrol crossing the checkpoint can never chain-catch.
+function caughtByGuardian() {
+  const { x, y } = state.keeper;
+  audio.alarm();
+  particles.spawn(x + 0.5, y + 0.5, 0.9, { count: 26, color: '#E2543C', speed: 2.0, life: 0.8, size: 2.6 });
+  popups.add(x + 0.5, y + 0.5, 'caught by the warden · +5s', '#FF9A6B');
+  state.time += 5;
+  state.caught++;
+  state.trauma = Math.min(1, state.trauma + 0.5);
+  state.hitStop = state.settings.reduceFlash ? 0 : 0.05;
+  state.keeper.x = state.checkpoint.x;
+  state.keeper.y = state.checkpoint.y;
+  state.keeper.rx = state.checkpoint.x;
+  state.keeper.ry = state.checkpoint.y;
+  resetKeeperAnim();
+  state.catchGrace = 3;
+  state.route.push({ ...state.checkpoint });
+  state.keeperSquashVel -= 0.6;
+  state.lanternVel += 1.2;
+  state.keeperOnBridge = false;
+  exploreAround(state.keeper.x, state.keeper.y);
+  updateLampPreview();
+  announce('Caught by the warden. Back to the last lamp, plus five seconds. Time the gap in his patrol.');
 }
 
 function completeLevel() {
@@ -625,6 +667,12 @@ function step(dt) {
     state.keeperOnBridge = BRIDGE.has(ch);
     if (state.keeperOnBridge && state.moveAnim <= 0 && !cellWalkable(state.keeper.x, state.keeper.y)) {
       fallInHarbour();
+    }
+    // The warden's beat: caught on his cell, marched back to the lamp.
+    state.catchGrace = Math.max(0, state.catchGrace - dt);
+    if (state.mode === 'playing' && state.catchGrace <= 0 && state.guardians.length
+        && state.guardians.some((patrol) => guardianCatches(patrol, state.time, state.keeper))) {
+      caughtByGuardian();
     }
     updateLampPreview();
   }
@@ -886,6 +934,42 @@ function applyPhotoMode() {
   }
   exploreAround(px, py, chartRadius);
   state.teachFade = params.has('teach') ? 1 : 0;
+  // Honest route trail: the spine a keeper walked to get here, so the
+  // gold charted line in screenshots is a road actually travelled.
+  state.route = [];
+  {
+    // Breadth-first over cells that can hold weight (stone, or bridge
+    // while lit): the shortest honest road from start to keeper.
+    const W = state.level.w;
+    const prev = new Map([[state.level.start.y * W + state.level.start.x, null]]);
+    const queue = [{ ...state.level.start }];
+    while (queue.length) {
+      const cur = queue.shift();
+      if (cur.x === px && cur.y === py) break;
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const nx = cur.x + dx;
+        const ny = cur.y + dy;
+        const key = ny * W + nx;
+        if (prev.has(key)) continue;
+        const ch = cellAt(state.level, nx, ny);
+        if (!SOLID.has(ch) && !BRIDGE.has(ch)) continue;
+        prev.set(key, cur);
+        queue.push({ x: nx, y: ny });
+      }
+    }
+    let node = { x: px, y: py };
+    const path = [];
+    while (node) {
+      path.push(node);
+      node = prev.get(node.y * W + node.x);
+    }
+    state.route = path.reverse();
+  }
+  if (params.has('title')) {
+    state.mode = 'title';
+    state.progress.unlocked = LEVELS.length - 1;
+    state.progress.lamps = LEVELS.map((_, i) => (i % 3) + 1);
+  }
   if (params.has('urgent')) state.urgent = true;
   clock = Number(params.get('t') || 7.3);
   updateBeam();
@@ -924,6 +1008,11 @@ window.render_game_to_text = () => JSON.stringify({
   oil: `${state.oil}/${state.level.oils.length}`,
   chartedPercent: Math.round((state.explored.size / (state.level.w * state.level.h)) * 100),
   lamps: state.mode === 'complete' ? state.earnedLamps : state.lampPreview,
+  guardians: state.guardians.map((patrol) => {
+    const g = guardianAt(patrol, state.time);
+    return { x: Math.round(g.x * 10) / 10, y: Math.round(g.y * 10) / 10 };
+  }),
+  caught: state.caught,
 });
 
 window.advanceTime = (ms) => {
@@ -934,7 +1023,7 @@ window.advanceTime = (ms) => {
 };
 
 // Exposed for headless logic tests (not used by the game itself).
-window.__lanternfall = { state, startLevel, tryMove, undo, cellWalkable, step, project: (x, y, z) => project(view, x, y, z) };
+window.__lanternfall = { state, startLevel, tryMove, undo, cellWalkable, step, guardianAt, project: (x, y, z) => project(view, x, y, z) };
 
 startLevel(0, 'title');
 applyPhotoMode();
