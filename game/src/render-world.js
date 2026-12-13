@@ -53,16 +53,27 @@ export const paletteFor = (level) =>
 // frame edge to edge: the maze spans ~97% of the width at 1280x720 and
 // the dark-water corners shrink to slivers. The HUD rides over the
 // corners; the lighthouse and exit pillar stay clear of the top.
-export function makeView(w, h, level) {
-  const scale = Math.min(w / 1180, h / 660);
+export function makeView(w, h, level, safe = null) {
+  // Safe-area insets (notch / home bar, read from CSS env() in main.js)
+  // shrink and shift the design box; with no insets this is exactly
+  // the old full-frame layout. One scaling policy everywhere: the
+  // 1180x660 design box fits inside the safe box, centred.
+  const sl = Math.min(Math.max(safe?.l || 0, 0), w * 0.2);
+  const sr = Math.min(Math.max(safe?.r || 0, 0), w * 0.2);
+  const st = Math.min(Math.max(safe?.t || 0, 0), h * 0.2);
+  const sb = Math.min(Math.max(safe?.b || 0, 0), h * 0.2);
+  const sw = w - sl - sr;
+  const sh = h - st - sb;
+  const scale = Math.min(sw / 1180, sh / 660);
   const sum = level.w + level.h;
-  const tw = Math.min((w * 0.995 * 2) / sum, (h * 0.86 * 4) / sum);
+  const tw = Math.min((sw * 0.995 * 2) / sum, (sh * 0.93 * 4) / sum);
   const th = tw / 2;
   const boardH = sum * th / 2;
   return {
     w, h, scale, tw, th,
-    ox: w / 2 - ((level.w - level.h) * tw / 4) - 18 * scale,
-    oy: h / 2 - boardH / 2 + 24 * scale,
+    safe: { l: sl, r: sr, t: st, b: sb },
+    ox: sl + sw / 2 - ((level.w - level.h) * tw / 4) - 18 * scale,
+    oy: st + sh / 2 - boardH / 2 + 8 * scale,
   };
 }
 
@@ -1225,6 +1236,18 @@ function drawKeeper(ctx, state, view, t) {
   ctx.beginPath();
   ctx.ellipse(c.x, c.y + 2 * s, 16 * s, 6.6 * s, 0, 0, 6.283);
   ctx.stroke();
+  if (state.catchGrace > 0 && state.mode === 'playing') {
+    // Grace after a catch/splash, drawn as a dashed outer ring that
+    // shrinks as it runs out — shape and size, not colour alone.
+    const gf = clamp(state.catchGrace / 3, 0, 1);
+    ctx.strokeStyle = 'rgba(255,248,214,0.9)';
+    ctx.lineWidth = 2 * s;
+    ctx.setLineDash([5 * s, 4 * s]);
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y + 2 * s, (16 + gf * 9) * s, (6.6 + gf * 3.6) * s, 0, 0, 6.283);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
   // Walking pose: gait phase locked to distance, stride envelope for
   // starting and stopping. Body bobs twice a cell and sways over the
   // stance foot; at rest it just breathes.
@@ -1645,10 +1668,19 @@ function drawGuardian(ctx, state, view, patrol, t) {
   ctx.ellipse(ghost.x, ghost.y + 2 * s, 13 * s, 5.6 * s, 0, 0, 6.283);
   ctx.stroke();
   ctx.setLineDash([]);
-  ctx.fillStyle = 'rgba(255,190,160,0.95)';
-  ctx.font = `700 ${9.5 * s}px Georgia, serif`;
+  // NEXT on a dark plate: bare pale text vanished over lit bridges.
+  ctx.font = `700 ${11 * s}px Georgia, serif`;
+  const nextW = ctx.measureText('NEXT').width + 12 * s;
+  ctx.fillStyle = 'rgba(60,16,10,0.92)';
+  ctx.beginPath();
+  ctx.roundRect(ghost.x - nextW / 2, ghost.y - 24 * s, nextW, 16 * s, 5 * s);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(255,190,160,0.8)';
+  ctx.lineWidth = 1.1 * s;
+  ctx.stroke();
+  ctx.fillStyle = '#FFE8DC';
   ctx.textAlign = 'center';
-  ctx.fillText('NEXT', ghost.x, ghost.y - 8 * s);
+  ctx.fillText('NEXT', ghost.x, ghost.y - 12 * s);
   ctx.restore();
   const lift = 8;
   const c = project(view, g.x + 0.5, g.y + 0.5, lift);

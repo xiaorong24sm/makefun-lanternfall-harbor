@@ -8,6 +8,7 @@ export class HarbourAudio {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.volume = 0.8; // comfort level, 0..1 (mute is separate)
     this.master = null;
     this.waveGain = null;
     this.hornTimer = 14;
@@ -28,7 +29,7 @@ export class HarbourAudio {
     if (!AC) return;
     this.ctx = new AC();
     this.master = this.ctx.createGain();
-    this.master.gain.value = this.muted ? 0 : 0.8;
+    this.master.gain.value = this.muted ? 0 : this.volume;
     this.master.connect(this.ctx.destination);
     this.musicGain = this.ctx.createGain();
     this.musicGain.gain.value = 0.9;
@@ -39,7 +40,12 @@ export class HarbourAudio {
 
   setMuted(muted) {
     this.muted = muted;
-    if (this.master) this.master.gain.value = muted ? 0 : 0.8;
+    if (this.master) this.master.gain.value = muted ? 0 : this.volume;
+  }
+
+  setVolume(volume) {
+    this.volume = Math.min(1, Math.max(0, Number(volume) || 0));
+    if (this.master && !this.muted) this.master.gain.value = this.volume;
   }
 
   noiseBuffer(seconds = 2) {
@@ -139,9 +145,20 @@ export class HarbourAudio {
     }
   }
 
-  oilPickup() {
-    this.tone(660, { type: 'triangle', dur: 0.18, gain: 0.09, slideTo: 990 });
-    this.tone(1320, { type: 'sine', dur: 0.3, gain: 0.06, delay: 0.08 });
+  oilPickup(step = 0) {
+    // Pitch ladder: each flask this night rings a semitone-step
+    // higher, so progress is audible without looking at the counter.
+    const k = Math.pow(2, Math.min(Math.max(step, 0), 8) / 12);
+    this.tone(660 * k, { type: 'triangle', dur: 0.18, gain: 0.09, slideTo: 990 * k });
+    this.tone(1320 * k, { type: 'sine', dur: 0.3, gain: 0.06, delay: 0.08 });
+  }
+
+  portal() {
+    // Whoosh through the ring: a rising sweep folded back down,
+    // distinct from the prism shimmer it used to borrow.
+    this.tone(440, { type: 'sine', dur: 0.34, gain: 0.07, slideTo: 1320 });
+    this.tone(1320, { type: 'sine', dur: 0.3, gain: 0.05, slideTo: 660, delay: 0.16 });
+    this.noiseBurst({ dur: 0.3, gain: 0.03, freq: 1800, q: 1.4 });
   }
 
   splash() {

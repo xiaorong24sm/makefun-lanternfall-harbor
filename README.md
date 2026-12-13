@@ -29,11 +29,16 @@ Entered in the make.fun bounty
 - **Walk** — `WASD`, arrow keys, or click a neighbouring cell. Hold a
   direction to keep walking cell to cell; a tap mid-stride is buffered
   and runs at the next cell.
-- **Undo** `U` · **Restart** `R` · **Pause** `Esc` · **Mute** `M`.
+- **Undo** `U` · **Restart** `R` · **Pause** `Esc` / `P` (or the
+  console's pause chip) · **Mute** `M` ·
+  **Volume** `+`/`-` · **Tab** cycles every button and tool slot,
+  **Enter** activates the focused one (double focus ring).
 - **Tools `1`–`8`** (or click the slot): Anchor checkpoint, Prism Shard
   beam fork, Oil Draught, Fog Bell, Tide Wedge, Gull Decoy, Chart
-  Flare, Swift Boots. Limited charges, refilled every night; no night
-  needs them, every night rewards them.
+  Flare, Swift Boots. Every console chip carries its drawn icon and
+  what it does, so the belt teaches itself without a hover. Limited
+  charges, refilled every night; no night needs them, every night
+  rewards them.
 - Bridges keep a fading **afterglow** for a few seconds after the beam
   leaves. If the road melts under you, you splash back to the last lamp
   with a +5s penalty.
@@ -51,6 +56,16 @@ Entered in the make.fun bounty
   (37 nights) slide you in a straight line until stone stops you.
 - In the **last 10% before par** the timer pulses, the harbour edges
   darken and a heartbeat joins the score; over par, one low toll and calm.
+- **Comfort**: shake, flash and sound-volume toggles on the title and
+  pause screens, saved with your progress. Reduced shake/flash also
+  follows your system's `prefers-reduced-motion` until you choose by
+  hand; it removes shake, hit-stop and the full-screen flash and
+  thins particles and popup motion, while the words, rings and
+  sounds that carry the information stay. Feedback is tiered
+  (tiny footfall · small oil/tool · big portal/catch · huge gate),
+  the HUD never shakes, and no signal is colour alone — wardens are
+  triangles on the chart, oil is a diamond, ice is hatched, spent
+  tools say so, and locked floors are hatched and labelled.
 - Every run is **timed and counted** (time, steps, oil), charted on a
   **harbour map that fills as you explore**, and rated 1–3 lamps:
   finish, gather every flask, beat par.
@@ -104,8 +119,8 @@ WebAudio in `game/src/`, split by job (guardian, chart and tools included):
 | `game/src/beam.js` | cone ray-marching: mirrors, prism, shadow, fog |
 | `game/src/render-world.js` | isometric diorama: lighthouse, houses, boats, single-source cast shadows, three-layer atmospheric depth, multiply lighting map (additive glow reserved for lens, keeper lantern and exit) |
 | `game/src/guardian.js` | warden patrols: beats, timing, catch rule |
-| `game/src/hud.js` | objective banner, stat bricks, tools row, harbour chart, title/pause/rating |
-| `game/src/render-fx.js` | particles, beam-lit rain, grain and vignette |
+| `game/src/hud.js` | objective banner, one-band keeper's console (big numbers, decision line, icon + effect tool chips), harbour chart, lighthouse-and-keeper title hero over the floor tower, pause tool glossary, dawn rating, safe-area layout, focus ring, contrast-checked labels |
+| `game/src/render-fx.js` | tiered juice table + comfort scaling, particles/rings, beam-lit rain, grain and vignette |
 | `game/src/audio.js` | synthesised score (pad, bass, melody; calm/storm/dawn moods), surf, foghorn, chimes, victory bells |
 | `game/src/prng.js` | seeded randomness and easing |
 
