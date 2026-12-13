@@ -102,7 +102,7 @@ WebAudio in `game/src/`, split by job (guardian, chart and tools included):
 | `game/src/decision.js` | shortest-road decision preview: exit steps, junction options, portal savings |
 | `game/src/tools.js` | the eight keeper tools: keys, counts, durations |
 | `game/src/beam.js` | cone ray-marching: mirrors, prism, shadow, fog |
-| `game/src/render-world.js` | isometric diorama: lighthouse, houses, boats |
+| `game/src/render-world.js` | isometric diorama: lighthouse, houses, boats, single-source cast shadows, three-layer atmospheric depth, multiply lighting map (additive glow reserved for lens, keeper lantern and exit) |
 | `game/src/guardian.js` | warden patrols: beats, timing, catch rule |
 | `game/src/hud.js` | objective banner, stat bricks, tools row, harbour chart, title/pause/rating |
 | `game/src/render-fx.js` | particles, beam-lit rain, grain and vignette |
