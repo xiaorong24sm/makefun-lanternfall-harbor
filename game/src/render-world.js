@@ -1136,7 +1136,6 @@ function drawCheckpoint(ctx, state, view, x, y, t) {
   ctx.fillRect(c.x + 8 * s, lampY - 7 * s, 10 * s, 13 * s);
   ctx.fillStyle = PAL.lamp;
   ctx.fillRect(c.x + 10 * s, lampY - 4.5 * s, 6 * s, 8 * s);
-  entityTag(ctx, c.x + 6 * s, c.y - 46 * s, 'LAMP', PAL.lamp, s, state);
 }
 
 // Twin violet portal ring: rune stones, a swirling disc and a light
@@ -1206,7 +1205,6 @@ function drawOilFlask(ctx, state, view, x, y, t, glow) {
   ctx.beginPath();
   ctx.ellipse(c.x - 2.2 * s, c.y, 1.8 * s, 4.4 * s, 0.3, 0, 6.283);
   ctx.fill();
-  entityTag(ctx, c.x, c.y - 24 * s, 'OIL', PAL.lamp, s, state);
 }
 
 function drawKeeper(ctx, state, view, t) {
@@ -1858,7 +1856,7 @@ function drawGuardian(ctx, state, view, patrol, t) {
   const label = 'WARDEN';
   const tw = ctx.measureText(label).width + 14 * s;
   const lx = c.x - tw / 2;
-  const ly = headY - 34 * s;
+  const ly = Math.max(56 * s, headY - 34 * s); // never hide under the objective banner
   ctx.fillStyle = 'rgba(120,28,18,0.92)';
   ctx.beginPath();
   ctx.roundRect(lx, ly, tw, 17 * s, 8 * s);

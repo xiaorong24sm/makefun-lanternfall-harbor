@@ -189,7 +189,7 @@ function drawLevelPlate(ctx, state, view) {
 // the harbour chart, score/depth/total in the console big numbers.
 function drawObjective(ctx, state, view, t = 0) {
   const s = view.scale;
-  const w = 520 * s;
+  const w = 452 * s;
   const h = 36 * s;
   const x = view.w / 2 - w / 2;
   const y = 14 * s;
@@ -198,8 +198,8 @@ function drawObjective(ctx, state, view, t = 0) {
   ctx.fillStyle = PAL.paper;
   const warden = (state.guardians || []).length > 0;
   const objective = warden
-    ? 'Light the road \u2192 dodge the WARDEN \u2192 reach EXIT'
-    : 'Light the road \u2192 reach the EXIT gate';
+    ? 'Light the road \u2192 dodge WARDEN \u2192 EXIT'
+    : 'Light the road \u2192 reach EXIT';
   fitFont(ctx, objective, w - 36 * s, 20 * s);
   ctx.fillText(objective, view.w / 2, y + 24 * s);
   void t;
@@ -446,16 +446,17 @@ function drawConsole(ctx, state, view, t = 0) {
     // The decision itself, nothing else: EXIT steps and OIL already
     // stand as big numbers to the left, so the line prices the
     // junction directions and the portal saving only.
-    const opts = d.options.map((o) =>
-      `${o.label} ${o.steps}${o.viaPortal ? ' via PORTAL' : o.viaIce ? ' via ICE' : ''}`).join('  ·  ');
+    const best = d.options[0];
+    const opts = d.options.map((o, i) =>
+      `${o.label} ${o.steps}${i > 0 && best ? ` (+${o.steps - best.steps})` : ''}${o.viaPortal ? ' via PORTAL' : o.viaIce ? ' via ICE' : ''}`).join('  ·  ');
     const parts = [];
     if (d.steps === 0) parts.push('AT THE GATE');
-    else if (opts) parts.push(`TO GATE: ${opts}`);
+    else if (opts) parts.push(`GO ${best.label} \u2014 EXIT IN ${best.steps}${d.options[1] ? ` \u00b7 ${d.options[1].label} ${d.options[1].steps} (+${d.options[1].steps-best.steps})` : ''}`);
     else if (d.steps < 0) parts.push('NO ROAD — TURN THE BEAM');
     if (d.portalSaves > 0) parts.push(`PORTAL SAVES ${d.portalSaves}`);
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#9ADCF2';
-    fitFont(ctx, parts.join('   ·   '), rw - 78 * s, 13 * s);
+    ctx.fillStyle = '#FFD98A';
+    fitFont(ctx, parts.join('   ·   '), rw - 78 * s, 15.5 * s);
     ctx.fillText(parts.join('   ·   '), rx, y + 18 * s);
   }
   // Pause chip (touch has no Escape key).
@@ -485,6 +486,7 @@ function drawConsole(ctx, state, view, t = 0) {
   const chipGap = 6 * s;
   const chipW = (rw - chipGap * 3) / 4;
   const chipH = 23 * s;
+  const anyActive = TOOLS.some((x) => state.toolFx && (state.toolFx[x.id] || 0) > 0);
   TOOLS.forEach((tool, i) => {
     const chipX = rx + (i % 4) * (chipW + chipGap);
     const chipY = y + 24 * s + Math.floor(i / 4) * (chipH + 3 * s);
@@ -492,9 +494,10 @@ function drawConsole(ctx, state, view, t = 0) {
     const active = state.toolFx ? (state.toolFx[tool.id] || 0) : 0;
     const flash = state.toolFlash && state.toolFlash.id === tool.id
       ? Math.max(0, 1 - state.toolFlash.age / 0.9) : 0;
+    const quiet = anyActive && active <= 0; // one tool burning: the rest step back
     const hover = state.hoverId === `tool-${tool.id}` ||
       state.focusId === `tool-${tool.id}`;
-    ctx.fillStyle = hover ? 'rgba(58,92,104,0.95)' : 'rgba(18,42,60,0.9)';
+    ctx.fillStyle = hover ? 'rgba(58,92,104,0.95)' : quiet ? 'rgba(14,32,48,0.55)' : 'rgba(18,42,60,0.9)';
     ctx.beginPath();
     ctx.roundRect(chipX, chipY, chipW, chipH, 6 * s);
     ctx.fill();
@@ -522,19 +525,19 @@ function drawConsole(ctx, state, view, t = 0) {
     // Spent is a word; active is a countdown plus a burning triangle.
     const status = active > 0 ? `${active.toFixed(1)}s`
       : dim ? 'spent' : `x${count}`;
-    drawToolIcon(ctx, tool.id, chipX + 18 * s, chipY + chipH / 2, s * 0.88,
-      dim ? HUD_DIM : active > 0 ? PAL.lamp : PAL.lampDeep);
+    drawToolIcon(ctx, tool.id, chipX + 19 * s, chipY + chipH / 2, s * 1.02,
+      dim || quiet ? HUD_DIM : active > 0 ? PAL.lamp : PAL.lampDeep);
     ctx.textAlign = 'left';
     ctx.fillStyle = dim ? HUD_DIM : HUD_LABEL;
     ctx.font = `700 ${10 * s}px Georgia, serif`;
-    ctx.fillText(tool.key, chipX + 4.5 * s, chipY + 10 * s);
-    ctx.fillStyle = dim ? HUD_DIM : PAL.paper;
-    fitFont(ctx, TOOL_SHORT[tool.id], chipW - 74 * s, 11.5 * s);
-    ctx.fillText(TOOL_SHORT[tool.id], chipX + 29 * s, chipY + 11 * s);
+    ctx.fillText(tool.key, chipX + 4.5 * s, chipY + 15 * s);
+    ctx.fillStyle = dim || quiet ? HUD_DIM : PAL.paper;
+    fitFont(ctx, TOOL_SHORT[tool.id], chipW - 74 * s, 13.5 * s);
+    ctx.fillText(TOOL_SHORT[tool.id], chipX + 31 * s, chipY + 16 * s);
     ctx.textAlign = 'right';
     ctx.fillStyle = dim ? HUD_DIM : PAL.lamp;
-    ctx.font = `700 ${11.5 * s}px Georgia, serif`;
-    ctx.fillText(status, chipX + chipW - (active > 0 ? 16 : 7) * s, chipY + 11 * s);
+    ctx.font = `700 ${13 * s}px Georgia, serif`;
+    ctx.fillText(status, chipX + chipW - (active > 0 ? 16 : 7) * s, chipY + 16 * s);
     if (active > 0) {
       ctx.fillStyle = PAL.lamp;
       ctx.beginPath();
@@ -543,12 +546,8 @@ function drawConsole(ctx, state, view, t = 0) {
       ctx.lineTo(chipX + chipW - 12 * s, chipY + 11.5 * s);
       ctx.closePath(); ctx.fill();
     }
-    // Effect line: the blurb plus duration where the tool is timed.
-    const effect = tool.seconds > 0 ? `${tool.blurb} · ${tool.seconds}s` : tool.blurb;
-    ctx.textAlign = 'left';
-    ctx.fillStyle = dim ? HUD_DIM : HUD_LABEL;
-    fitFont(ctx, effect, chipW - 38 * s, 10 * s, '600', 'italic ');
-    ctx.fillText(effect, chipX + 29 * s, chipY + 20.5 * s);
+    // No effect subline: at thumbnail size it was noise. The blurb
+    // lives in the hover/focus tooltip and the pause glossary.
     ctx.textAlign = 'left';
     if (state.mode === 'playing') {
       state.hitZones.push({ id: `tool-${tool.id}`, x: chipX, y: chipY, w: chipW, h: chipH });

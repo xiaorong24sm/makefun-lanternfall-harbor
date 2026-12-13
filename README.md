@@ -36,7 +36,7 @@ Entered in the make.fun bounty
 - **Tools `1`–`8`** (or click the slot): Anchor checkpoint, Prism Shard
   beam fork, Oil Draught, Fog Bell, Tide Wedge, Gull Decoy, Chart
   Flare, Swift Boots. Every console chip carries its drawn icon and
-  what it does, so the belt teaches itself without a hover. Limited
+  name; hover, keyboard focus or pause shows what it does. Limited
   charges, refilled every night; no night needs them, every night
   rewards them.
 - Bridges keep a fading **afterglow** for a few seconds after the beam
