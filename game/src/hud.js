@@ -103,10 +103,10 @@ function drawLevelPlate(ctx, state, view) {
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = PAL.fog;
   ctx.font = `600 ${11.5 * s}px Georgia, serif`;
-  const modeLabel = state.runMode === 'daily' ? `DAILY HARBOR · ${state.dailyDate}`
+  const modeLabel = state.runMode === 'daily' ? `LANTERNFALL HARBOR · DAILY · ${state.dailyDate}`
     : state.runMode === 'endless' ? `ENDLESS FOG · DEPTH ${state.endlessDepth}`
     : state.runMode === 'trial' ? `TIME TRIAL · LEG ${state.trialStage} OF 3`
-    : `FLOOR ${floorForNight(state.level.index + 1).index + 1}/12 · NIGHT ${state.level.index + 1}/124`;
+    : `LANTERNFALL · FLOOR ${floorForNight(state.level.index + 1).index + 1}/12 · NIGHT ${state.level.index + 1}/124`;
   ctx.fillText(modeLabel, x + 16 * s, y + 24 * s);
   ctx.fillStyle = PAL.paper;
   ctx.font = `700 ${(state.level.name.length > 18 ? 23 : 27) * s}px Georgia, serif`;
@@ -162,7 +162,7 @@ function drawStatBricks(ctx, state, view, t = 0) {
     urgent ? (pulse > 0.5 ? '#FF9A6B' : '#E2543C')
       : state.time > state.level.par ? '#E8A37C' : PAL.paper, ''];
   const oilBrick = ['OIL', `${state.oil} / ${state.level.oils.length}`, PAL.lamp, ''];
-  const chartBrick = ['CHARTED', `${pct}%`, PAL.lamp, ''];
+  const chartBrick = ['FLOOR', `${floorForNight(state.level.index + 1).index + 1} / 12`, PAL.lamp, '']; void pct;
   const exitSteps = state.decision && state.decision.steps >= 0
     ? `${state.decision.steps}` : '—';
   const exitBrick = ['EXIT', exitSteps, '#9ADCF2', ''];
@@ -245,8 +245,8 @@ function drawToolsRow(ctx, state, view) {
     ctx.fillStyle = dim ? 'rgba(214,226,224,0.4)' : active > 0 ? PAL.lamp : PAL.paper;
     ctx.font = `700 ${14 * s}px Georgia, serif`;
     ctx.fillText(active > 0 ? `${active.toFixed(1)}s` : `x${count}`, x + 8 * s, y + 37 * s);
-    ctx.fillStyle = dim ? 'rgba(186,208,206,0.35)' : 'rgba(214,226,224,0.82)';
-    ctx.font = `italic ${9.5 * s}px Georgia, serif`;
+    ctx.fillStyle = dim ? 'rgba(186,208,206,0.35)' : 'rgba(232,240,238,0.95)';
+    ctx.font = `italic 600 ${10.5 * s}px Georgia, serif`;
     const blurbW = ctx.measureText(tool.blurb).width;
     if (blurbW < bw - 36 * s) ctx.fillText(tool.blurb, x + bw - 8 * s - blurbW, y + 37 * s);
     if (state.mode === 'playing') {
@@ -275,7 +275,6 @@ function drawDecisionBar(ctx, state, view) {
   const parts = [`EXIT ${d.steps >= 0 ? d.steps : '—'} STEPS`];
   if (opts) parts.push(opts);
   if (d.portalSaves > 0) parts.push(`PORTAL SAVES ${d.portalSaves} STEPS`);
-  parts.push(`OIL ${state.oil}/${state.level.oils.length}`);
   ctx.fillText(parts.join('   ·   '), x + 14 * s, y + 21 * s);
 }
 
@@ -490,8 +489,8 @@ function button(ctx, state, id, x, y, w, h, label, s, primary = false) {
 function toggleRow(ctx, state, view, cx, y) {
   const s = view.scale;
   const items = [
-    ['toggle-shake', `Shake ${state.settings.reduceShake ? 'reduced' : 'full'}`],
-    ['toggle-flash', `Flash ${state.settings.reduceFlash ? 'reduced' : 'full'}`],
+    ['toggle-shake', `Screen shake: ${state.settings.reduceShake ? 'reduced' : 'on'}`],
+    ['toggle-flash', `Flash effects: ${state.settings.reduceFlash ? 'reduced' : 'on'}`],
     ['toggle-mute', state.settings.muted ? 'Sound off' : 'Sound on'],
   ];
   const bw = 168 * s;
@@ -694,7 +693,8 @@ function drawPause(ctx, state, view) {
   const w = 520 * s;
   const h = 424 * s;
   const x = cx - w / 2;
-  const y = view.h / 2 - h / 2;
+  const y = view.h / 2 - h / 2 + (1 - enterEase) * 26 * s;
+  ctx.save(); ctx.globalAlpha = 0.25 + 0.75 * enterEase;
   panel(ctx, x, y, w, h, s);
   ctx.textAlign = 'center';
   ctx.fillStyle = PAL.paper;
@@ -714,13 +714,16 @@ function drawPause(ctx, state, view) {
 
 function drawComplete(ctx, state, view, t) {
   const s = view.scale;
-  ctx.fillStyle = 'rgba(6,18,30,0.58)';
+  const enter = clamp((state.completeAge || 0) / 0.45, 0, 1);
+  const enterEase = 1 - Math.pow(1 - enter, 3);
+  ctx.fillStyle = `rgba(6,18,30,${(0.72 * enterEase).toFixed(3)})`;
   ctx.fillRect(0, 0, view.w, view.h);
   const cx = view.w / 2;
   const w = 580 * s;
   const h = 452 * s;
   const x = cx - w / 2;
-  const y = view.h / 2 - h / 2;
+  const y = view.h / 2 - h / 2 + (1 - enterEase) * 26 * s;
+  ctx.save(); ctx.globalAlpha = 0.25 + 0.75 * enterEase;
   panel(ctx, x, y, w, h, s);
   ctx.textAlign = 'center';
   ctx.fillStyle = PAL.fog;
@@ -757,7 +760,20 @@ function drawComplete(ctx, state, view, t) {
     const lit = i < state.earnedLamps;
     const popT = clamp((state.completeAge - 0.35 - i * 0.32) / 0.3, 0, 1);
     const r = 24 * s * (lit ? 0.4 + 0.6 * popT + Math.sin(popT * Math.PI) * 0.18 : 1);
-    lampIcon(ctx, cx - 82 * s + i * 82 * s, y + 168 * s, r, lit && popT > 0, s);
+    const lx2 = cx - 82 * s + i * 82 * s;
+    if (lit && popT > 0) {
+      ctx.save(); ctx.globalAlpha *= popT * 0.5;
+      ctx.strokeStyle = 'rgba(246,231,168,0.8)'; ctx.lineWidth = 1.4 * s; ctx.lineCap = 'round';
+      for (let ray = 0; ray < 8; ray++) {
+        const a = ray / 8 * 6.283 + t * 0.25;
+        ctx.beginPath();
+        ctx.moveTo(lx2 + Math.cos(a) * r * 1.25, y + 182 * s + Math.sin(a) * r * 1.25);
+        ctx.lineTo(lx2 + Math.cos(a) * r * (1.55 + popT * 0.25), y + 182 * s + Math.sin(a) * r * (1.55 + popT * 0.25));
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    lampIcon(ctx, lx2, y + 182 * s, r, lit && popT > 0, s);
   }
   const rows = [
     ['Time', `${formatTime(state.time)}  (par ${formatTime(state.level.par)})`, state.time <= state.level.par],
@@ -767,7 +783,9 @@ function drawComplete(ctx, state, view, t) {
     ['Falls · caught', `${state.falls || 0} · ${state.caught || 0}`, !(state.falls || state.caught)],
   ];
   rows.forEach(([label, value, good], i) => {
-    const ry = y + 214 * s + i * 30 * s;
+    const rowIn = clamp(((state.completeAge || 0) - 0.25 - i * 0.09) / 0.3, 0, 1);
+    ctx.save(); ctx.globalAlpha *= rowIn;
+    const ry = y + 232 * s + i * 27 * s + (1 - rowIn) * 8 * s;
     ctx.textAlign = 'left';
     ctx.fillStyle = PAL.fog;
     ctx.font = `600 ${15 * s}px Georgia, serif`;
@@ -776,6 +794,7 @@ function drawComplete(ctx, state, view, t) {
     ctx.fillStyle = good ? '#9FD8B4' : PAL.paper;
     ctx.font = `700 ${19 * s}px Georgia, serif`;
     ctx.fillText(value, x + w - 84 * s, ry);
+    ctx.restore();
   });
   const last = (state.runMode === 'nights' && state.level.index >= LEVELS.length - 1) ||
     (state.runMode === 'trial' && state.trialStage >= 3) || state.runMode === 'daily';
@@ -787,6 +806,7 @@ function drawComplete(ctx, state, view, t) {
     nextLabel, s, true);
   button(ctx, state, 'replay', cx + 0 * s, y + h - 70 * s, 104 * s, 50 * s, 'Replay', s);
   button(ctx, state, 'levels', cx + 116 * s, y + h - 70 * s, 104 * s, 50 * s, 'Nights', s);
+  ctx.restore();
   void t;
 }
 
@@ -798,10 +818,12 @@ function drawIntroCard(ctx, state, view) {
   if (age == null || age > 1.7) return;
   const s = view.scale;
   const alpha = age < 0.35 ? age / 0.35 : clamp((1.7 - age) / 0.7, 0, 1);
+  const rise = age < 0.45 ? 1 - Math.pow(1 - age / 0.45, 3) : 1;
   const cx = view.w / 2;
-  const cy = view.h * 0.40;
+  const cy = view.h * 0.40 + (1 - rise) * 22 * s;
   ctx.save();
   ctx.globalAlpha = alpha;
+  ctx.translate(cx, cy); ctx.scale(0.97 + rise * 0.03, 0.97 + rise * 0.03); ctx.translate(-cx, -cy);
   ctx.fillStyle = 'rgba(8,22,36,0.72)';
   ctx.beginPath(); ctx.roundRect(cx - 300 * s, cy - 58 * s, 600 * s, 116 * s, 14 * s); ctx.fill();
   ctx.strokeStyle = 'rgba(232,185,92,0.55)'; ctx.lineWidth = 1.4 * s; ctx.stroke();
@@ -818,6 +840,16 @@ function drawIntroCard(ctx, state, view) {
   ctx.fillStyle = PAL.lamp;
   ctx.font = `italic ${16 * s}px Georgia, serif`;
   ctx.fillText(state.level.sub, cx, cy + 42 * s);
+  // Expanding gold rules + corner ticks frame the arrival.
+  const ruleW = 210 * s * rise;
+  ctx.strokeStyle = 'rgba(232,185,92,0.75)'; ctx.lineWidth = 1.3 * s;
+  for (const ry2 of [cy - 44 * s, cy + 52 * s]) {
+    ctx.beginPath(); ctx.moveTo(cx - ruleW, ry2); ctx.lineTo(cx - 12 * s, ry2);
+    ctx.moveTo(cx + 12 * s, ry2); ctx.lineTo(cx + ruleW, ry2); ctx.stroke();
+  }
+  ctx.fillStyle = PAL.lamp;
+  ctx.beginPath(); ctx.arc(cx, cy - 44 * s, 2.4 * s, 0, 6.283); ctx.fill();
+  ctx.beginPath(); ctx.arc(cx, cy + 52 * s, 2.4 * s, 0, 6.283); ctx.fill();
   ctx.restore();
 }
 
