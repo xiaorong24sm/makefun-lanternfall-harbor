@@ -56,13 +56,13 @@ export const paletteFor = (level) =>
 export function makeView(w, h, level) {
   const scale = Math.min(w / 1180, h / 660);
   const sum = level.w + level.h;
-  const tw = Math.min((w * 0.94 * 2) / sum, (h * 0.77 * 4) / sum);
+  const tw = Math.min((w * 0.995 * 2) / sum, (h * 0.86 * 4) / sum);
   const th = tw / 2;
   const boardH = sum * th / 2;
   return {
     w, h, scale, tw, th,
     ox: w / 2 - ((level.w - level.h) * tw / 4) - 18 * scale,
-    oy: h / 2 - boardH / 2 + 34 * scale,
+    oy: h / 2 - boardH / 2 + 24 * scale,
   };
 }
 
@@ -1139,7 +1139,7 @@ function drawOilFlask(ctx, state, view, x, y, t, glow) {
 }
 
 function drawKeeper(ctx, state, view, t) {
-  const s = view.scale * 1.13; // hero scale: face and scarf read at thumbnail size
+  const s = view.scale * 1.30; // hero scale: face and scarf read at thumbnail size
   const k = state.keeper;
   const anim = state.keeperAnim
     || { gait: 0, stride: 0, bob: 0, sway: 0, lean: 0, speed: 0, moving: false, dirX: 1, dirY: 0 };
@@ -1555,7 +1555,7 @@ function drawRoute(ctx, state, view) {
 // His beat is drawn as a dashed red line so the danger zone — and
 // the gap you must time — is visible before he ever catches you.
 function drawGuardian(ctx, state, view, patrol, t) {
-  const s = view.scale * 1.10; // matches keeper hero scale
+  const s = view.scale * 1.24; // matches keeper hero scale
   const wt = state.wardenTime != null ? state.wardenTime : state.time;
   const g = guardianAt(patrol, wt);
   const a = project(view, patrol.from[0] + 0.5, patrol.from[1] + 0.5, 9);
