@@ -21,7 +21,7 @@ function panel(ctx, x, y, w, h, s) {
   ctx.shadowColor = 'rgba(0,0,0,0.45)';
   ctx.shadowBlur = 14 * s;
   ctx.shadowOffsetY = 4 * s;
-  ctx.fillStyle = 'rgba(10,26,40,0.86)';
+  ctx.fillStyle = 'rgba(10,26,40,0.78)';
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, 10 * s);
   ctx.fill();
@@ -97,7 +97,7 @@ function drawLevelPlate(ctx, state, view) {
   const x = 18 * s;
   const y = 16 * s;
   const w = 304 * s;
-  const h = 80 * s;
+  const h = 68 * s;
   panel(ctx, x, y, w, h, s);
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
@@ -110,10 +110,10 @@ function drawLevelPlate(ctx, state, view) {
   ctx.fillText(modeLabel, x + 16 * s, y + 24 * s);
   ctx.fillStyle = PAL.paper;
   ctx.font = `700 ${(state.level.name.length > 18 ? 23 : 27) * s}px Georgia, serif`;
-  ctx.fillText(state.level.name, x + 16 * s, y + 50 * s);
+  ctx.fillText(state.level.name, x + 16 * s, y + 45 * s);
   ctx.fillStyle = 'rgba(214,226,224,0.9)';
   ctx.font = `italic ${13.5 * s}px Georgia, serif`;
-  ctx.fillText(`${state.level.sub} · par ${formatTime(state.level.par)} · ${PALETTE_NAMES[state.level.palette % 6]}`, x + 16 * s, y + 70 * s);
+  ctx.fillText(`${state.level.sub} · par ${formatTime(state.level.par)} · ${PALETTE_NAMES[state.level.palette % 6]}`, x + 16 * s, y + 61 * s);
 }
 
 // Objective banner, top centre: the whole game in one readable line —
@@ -121,7 +121,7 @@ function drawLevelPlate(ctx, state, view) {
 function drawObjective(ctx, state, view, t = 0) {
   const s = view.scale;
   const w = 520 * s;
-  const h = 66 * s;
+  const h = 54 * s;
   const x = view.w / 2 - w / 2;
   const y = 14 * s;
   panel(ctx, x, y, w, h, s);
@@ -135,18 +135,18 @@ function drawObjective(ctx, state, view, t = 0) {
       ? `Leg ${state.trialStage}/3 · TOTAL ${formatTime(state.trialTotal + (state.trialCounted ? 0 : state.time))} \u2192 EXIT`
       : warden ? 'Light the road \u2192 dodge the WARDEN \u2192 reach EXIT'
       : 'Light the road \u2192 reach the EXIT gate';
-  ctx.fillText(objective, view.w / 2, y + 29 * s);
+  ctx.fillText(objective, view.w / 2, y + 25 * s);
   // Progress: charted share of the harbour, as a gold bar with %.
   const pct = Math.round((state.explored.size / (state.level.w * state.level.h)) * 100);
   const barW = w - 64 * s;
   const barX = view.w / 2 - barW / 2;
   ctx.fillStyle = 'rgba(127,167,166,0.28)';
   ctx.beginPath();
-  ctx.roundRect(barX, y + 42 * s, barW, 9 * s, 4.5 * s);
+  ctx.roundRect(barX, y + 35 * s, barW, 8 * s, 4.5 * s);
   ctx.fill();
   ctx.fillStyle = PAL.lampDeep;
   ctx.beginPath();
-  ctx.roundRect(barX, y + 42 * s, barW * Math.max(pct, 2) / 100, 9 * s, 4.5 * s);
+  ctx.roundRect(barX, y + 35 * s, barW * Math.max(pct, 2) / 100, 8 * s, 4.5 * s);
   ctx.fill();
   void t;
 }
@@ -177,14 +177,13 @@ function drawStatBricks(ctx, state, view, t = 0) {
          ['LEG', `${state.trialStage} / 3`, PAL.paper, ''],
          exitBrick, oilBrick, chartBrick]
       : [timeBrick,
-         ['PAR', formatTime(state.level.par), PAL.paper, ''],
          ['STEPS', `${state.steps}`, PAL.paper, ''],
          exitBrick, oilBrick, chartBrick];
-  const bw = 124 * s;
+  const bw = bricks.length <= 5 ? 150 * s : 124 * s;
   const gap = 9.6 * s;
-  const h = 66 * s;
+  const h = 56 * s;
   let x = 16 * s;
-  const y = view.h - h - 38 * s;
+  const y = view.h - h - 30 * s;
   for (const [label, value, colour, sub] of bricks) {
     panel(ctx, x, y, bw, h, s);
     if (label === 'TIME' && urgent) {
@@ -197,10 +196,10 @@ function drawStatBricks(ctx, state, view, t = 0) {
     ctx.textAlign = 'left';
     ctx.fillStyle = PAL.fog;
     ctx.font = `700 ${12 * s}px Georgia, serif`;
-    ctx.fillText(label === 'TIME' && urgent ? 'TIME \u00b7 LAST LIGHT!' : label, x + 14 * s, y + 23 * s);
+    ctx.fillText(label === 'TIME' && urgent ? 'TIME \u00b7 LAST LIGHT!' : label, x + 14 * s, y + 19 * s);
     ctx.fillStyle = colour;
-    ctx.font = `700 ${30 * s}px Georgia, serif`;
-    ctx.fillText(value, x + 12 * s, y + 54 * s);
+    ctx.font = `700 ${28 * s}px Georgia, serif`;
+    ctx.fillText(value, x + 12 * s, y + 47 * s);
     void sub;
     x += bw + gap;
   }
@@ -213,9 +212,9 @@ function drawToolsRow(ctx, state, view) {
   const s = view.scale;
   const bw = 93 * s;
   const gap = 6.86 * s;
-  const h = 48 * s;
+  const h = 42 * s;
   let x = 16 * s;
-  const y = view.h - 66 * s - 38 * s - h - 40 * s;
+  const y = view.h - 56 * s - 30 * s - h - 8 * s;
   for (const tool of TOOLS) {
     const count = state.tools ? (state.tools[tool.id] || 0) : 0;
     const active = state.toolFx ? (state.toolFx[tool.id] || 0) : 0;
@@ -241,14 +240,14 @@ function drawToolsRow(ctx, state, view) {
     ctx.textAlign = 'left';
     ctx.fillStyle = dim ? 'rgba(127,167,166,0.45)' : PAL.fog;
     ctx.font = `700 ${10 * s}px Georgia, serif`;
-    ctx.fillText(`${tool.key} ${tool.name}`, x + 8 * s, y + 17 * s);
+    ctx.fillText(`${tool.key} ${tool.name}`, x + 8 * s, y + 15 * s);
     ctx.fillStyle = dim ? 'rgba(214,226,224,0.4)' : active > 0 ? PAL.lamp : PAL.paper;
     ctx.font = `700 ${14 * s}px Georgia, serif`;
-    ctx.fillText(active > 0 ? `${active.toFixed(1)}s` : `x${count}`, x + 8 * s, y + 37 * s);
+    ctx.fillText(active > 0 ? `${active.toFixed(1)}s` : `x${count}`, x + 8 * s, y + 33 * s);
     ctx.fillStyle = dim ? 'rgba(186,208,206,0.35)' : 'rgba(232,240,238,0.95)';
     ctx.font = `italic 600 ${10.5 * s}px Georgia, serif`;
     const blurbW = ctx.measureText(tool.blurb).width;
-    if (blurbW < bw - 36 * s) ctx.fillText(tool.blurb, x + bw - 8 * s - blurbW, y + 37 * s);
+    if ((hover || active > 0) && blurbW < bw - 36 * s) ctx.fillText(tool.blurb, x + bw - 8 * s - blurbW, y + 33 * s);
     if (state.mode === 'playing') {
       state.hitZones.push({ id: `tool-${tool.id}`, x, y, w: bw, h });
     }
@@ -262,10 +261,10 @@ function drawDecisionBar(ctx, state, view) {
   const s = view.scale;
   const d = state.decision;
   if (!d) return;
-  const w = 792 * s;
-  const h = 32 * s;
+  const w = 660 * s;
+  const h = 28 * s;
   const x = 16 * s;
-  const y = view.h - 66 * s - 38 * s - 48 * s - 40 * s - h - 8 * s;
+  const y = view.h - 56 * s - 30 * s - 42 * s - 8 * s - h - 6 * s;
   panel(ctx, x, y, w, h, s);
   ctx.textAlign = 'left';
   ctx.fillStyle = '#9ADCF2';
@@ -275,14 +274,14 @@ function drawDecisionBar(ctx, state, view) {
   const parts = [`EXIT ${d.steps >= 0 ? d.steps : '—'} STEPS`];
   if (opts) parts.push(opts);
   if (d.portalSaves > 0) parts.push(`PORTAL SAVES ${d.portalSaves} STEPS`);
-  ctx.fillText(parts.join('   ·   '), x + 14 * s, y + 21 * s);
+  ctx.fillText(parts.join('   ·   '), x + 14 * s, y + 19 * s);
 }
 
 // Scale strip along the very bottom of every screen: the size of the
 // game in true numbers, always on screen.
 function drawScaleStrip(ctx, state, view) {
   const s = view.scale;
-  const h = 24 * s;
+  const h = 20 * s;
   ctx.fillStyle = 'rgba(6,16,28,0.92)';
   ctx.fillRect(0, view.h - h, view.w, h);
   ctx.strokeStyle = 'rgba(232,185,92,0.5)';
@@ -290,20 +289,20 @@ function drawScaleStrip(ctx, state, view) {
   ctx.beginPath(); ctx.moveTo(0, view.h - h); ctx.lineTo(view.w, view.h - h); ctx.stroke();
   ctx.textAlign = 'center';
   ctx.fillStyle = PAL.lamp;
-  ctx.font = `700 ${13.5 * s}px Georgia, serif`;
+  ctx.font = `700 ${12 * s}px Georgia, serif`;
   ctx.fillText('124 NIGHTS  ·  12 FLOORS  ·  8 TOOLS  ·  DAILY HARBOR  ·  ENDLESS FOG  ·  TIME TRIAL  ·  372 LAMPS',
-    view.w / 2, view.h - 8 * s);
+    view.w / 2, view.h - 6 * s);
   void state;
 }
 
 function drawChart(ctx, state, view, t) {
   const s = view.scale;
   const level = state.level;
-  const cell = Math.min(12, 196 / level.w) * s;
+  const cell = Math.min(10.5, 176 / level.w) * s;
   const w = level.w * cell + 28 * s;
-  const h = level.h * cell + 76 * s;
+  const h = level.h * cell + 62 * s;
   const x = view.w - w - 18 * s;
-  const y = view.h - h - 42 * s;
+  const y = view.h - h - 32 * s;
   panel(ctx, x, y, w, h, s);
   const exploredCount = state.explored.size;
   const total = level.w * level.h;
@@ -314,13 +313,13 @@ function drawChart(ctx, state, view, t) {
   ctx.fillText('HARBOUR CHART', x + 14 * s, y + 20 * s);
   ctx.fillStyle = PAL.lamp;
   ctx.font = `700 ${25 * s}px Georgia, serif`;
-  ctx.fillText(`${pct}%`, x + 14 * s, y + 47 * s);
+  ctx.fillText(`${pct}%`, x + 14 * s, y + 42 * s);
   const pctW = ctx.measureText(`${pct}%`).width;
   ctx.fillStyle = 'rgba(214,226,224,0.9)';
   ctx.font = `italic ${12 * s}px Georgia, serif`;
-  ctx.fillText('charted', x + 14 * s + pctW + 8 * s, y + 47 * s);
+  ctx.fillText('charted', x + 14 * s + pctW + 8 * s, y + 42 * s);
   const ox = x + 14 * s;
-  const oy = y + 56 * s;
+  const oy = y + 50 * s;
   for (let cy = 0; cy < level.h; cy++) {
     for (let cx = 0; cx < level.w; cx++) {
       const key = cy * level.w + cx;
