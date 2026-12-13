@@ -6,6 +6,8 @@
 
 import { PAL, mix } from './render-world.js';
 import { cellAt, LEVELS } from './levels.js';
+import { TOOLS } from './tools.js';
+import { PALETTE_NAMES, FLOORS, floorForNight } from './generator.js';
 import { clamp } from './prng.js';
 
 export function formatTime(seconds) {
@@ -101,13 +103,17 @@ function drawLevelPlate(ctx, state, view) {
   ctx.textBaseline = 'alphabetic';
   ctx.fillStyle = PAL.fog;
   ctx.font = `600 ${11.5 * s}px Georgia, serif`;
-  ctx.fillText(`LANTERNFALL HARBOR · NIGHT ${state.level.index + 1} OF ${LEVELS.length}`, x + 16 * s, y + 24 * s);
+  const modeLabel = state.runMode === 'daily' ? `DAILY HARBOR · ${state.dailyDate}`
+    : state.runMode === 'endless' ? `ENDLESS FOG · DEPTH ${state.endlessDepth}`
+    : state.runMode === 'trial' ? `TIME TRIAL · LEG ${state.trialStage} OF 3`
+    : `FLOOR ${floorForNight(state.level.index + 1).index + 1}/12 · NIGHT ${state.level.index + 1}/124`;
+  ctx.fillText(modeLabel, x + 16 * s, y + 24 * s);
   ctx.fillStyle = PAL.paper;
   ctx.font = `700 ${(state.level.name.length > 18 ? 23 : 27) * s}px Georgia, serif`;
   ctx.fillText(state.level.name, x + 16 * s, y + 50 * s);
   ctx.fillStyle = 'rgba(214,226,224,0.9)';
   ctx.font = `italic ${13.5 * s}px Georgia, serif`;
-  ctx.fillText(`${state.level.sub} · par ${formatTime(state.level.par)}`, x + 16 * s, y + 70 * s);
+  ctx.fillText(`${state.level.sub} · par ${formatTime(state.level.par)} · ${PALETTE_NAMES[state.level.palette % 6]}`, x + 16 * s, y + 70 * s);
 }
 
 // Objective banner, top centre: the whole game in one readable line —
@@ -123,8 +129,13 @@ function drawObjective(ctx, state, view, t = 0) {
   ctx.fillStyle = PAL.paper;
   ctx.font = `700 ${21 * s}px Georgia, serif`;
   const warden = (state.guardians || []).length > 0;
-  ctx.fillText(warden ? 'Light the road \u2192 dodge the WARDEN \u2192 reach EXIT'
-    : 'Light the road \u2192 reach the EXIT gate', view.w / 2, y + 29 * s);
+  const objective = state.runMode === 'endless'
+    ? `Depth ${state.endlessDepth} · SCORE ${state.endlessScore} \u2192 reach EXIT`
+    : state.runMode === 'trial'
+      ? `Leg ${state.trialStage}/3 · TOTAL ${formatTime(state.trialTotal + (state.trialCounted ? 0 : state.time))} \u2192 EXIT`
+      : warden ? 'Light the road \u2192 dodge the WARDEN \u2192 reach EXIT'
+      : 'Light the road \u2192 reach the EXIT gate';
+  ctx.fillText(objective, view.w / 2, y + 29 * s);
   // Progress: charted share of the harbour, as a gold bar with %.
   const pct = Math.round((state.explored.size / (state.level.w * state.level.h)) * 100);
   const barW = w - 64 * s;
@@ -147,22 +158,33 @@ function drawStatBricks(ctx, state, view, t = 0) {
   const pct = Math.round((state.explored.size / (state.level.w * state.level.h)) * 100);
   const urgent = state.urgent && state.mode === 'playing';
   const pulse = urgent ? 0.5 + 0.5 * Math.sin(t * 9) : 0;
-  const bricks = [
-    ['TIME', formatTime(state.time),
-      urgent ? (pulse > 0.5 ? '#FF9A6B' : '#E2543C')
-        : state.time > state.level.par ? '#E8A37C' : PAL.paper,
-      urgent ? 'last light!' : state.time <= state.level.par ? 'under par' : 'over par'],
-    ['PAR', formatTime(state.level.par), PAL.paper, 'beat it: +1 lamp'],
-    ['STEPS', `${state.steps}`, PAL.paper, 'counted'],
-    ['OIL', `${state.oil} / ${state.level.oils.length}`, PAL.lamp,
-      state.oil >= state.level.oils.length ? 'all flasks: +1 lamp' : 'flasks lengthen glow'],
-    ['CHARTED', `${pct}%`, PAL.lamp, 'map fills as you walk'],
-  ];
-  const bw = 152 * s;
-  const gap = 8 * s;
-  const h = 70 * s;
+  const timeBrick = ['TIME', formatTime(state.time),
+    urgent ? (pulse > 0.5 ? '#FF9A6B' : '#E2543C')
+      : state.time > state.level.par ? '#E8A37C' : PAL.paper, ''];
+  const oilBrick = ['OIL', `${state.oil} / ${state.level.oils.length}`, PAL.lamp, ''];
+  const chartBrick = ['CHARTED', `${pct}%`, PAL.lamp, ''];
+  const exitSteps = state.decision && state.decision.steps >= 0
+    ? `${state.decision.steps}` : '—';
+  const exitBrick = ['EXIT', exitSteps, '#9ADCF2', ''];
+  const bricks = state.runMode === 'endless'
+    ? [timeBrick,
+       ['SCORE', `${state.endlessScore}`, PAL.lamp, ''],
+       ['DEPTH', `${state.endlessDepth}`, PAL.paper, ''],
+       exitBrick, oilBrick, chartBrick]
+    : state.runMode === 'trial'
+      ? [timeBrick,
+         ['TOTAL', formatTime(state.trialTotal + (state.trialCounted ? 0 : state.time)), PAL.lamp, ''],
+         ['LEG', `${state.trialStage} / 3`, PAL.paper, ''],
+         exitBrick, oilBrick, chartBrick]
+      : [timeBrick,
+         ['PAR', formatTime(state.level.par), PAL.paper, ''],
+         ['STEPS', `${state.steps}`, PAL.paper, ''],
+         exitBrick, oilBrick, chartBrick];
+  const bw = 124 * s;
+  const gap = 9.6 * s;
+  const h = 66 * s;
   let x = 16 * s;
-  const y = view.h - h - 14 * s;
+  const y = view.h - h - 38 * s;
   for (const [label, value, colour, sub] of bricks) {
     panel(ctx, x, y, bw, h, s);
     if (label === 'TIME' && urgent) {
@@ -177,48 +199,102 @@ function drawStatBricks(ctx, state, view, t = 0) {
     ctx.font = `700 ${12 * s}px Georgia, serif`;
     ctx.fillText(label === 'TIME' && urgent ? 'TIME \u00b7 LAST LIGHT!' : label, x + 14 * s, y + 23 * s);
     ctx.fillStyle = colour;
-    ctx.font = `700 ${34 * s}px Georgia, serif`;
-    ctx.fillText(value, x + 14 * s, y + 57 * s);
+    ctx.font = `700 ${30 * s}px Georgia, serif`;
+    ctx.fillText(value, x + 12 * s, y + 54 * s);
     void sub;
     x += bw + gap;
   }
 }
 
-// Tools row above the bricks: every system the game has, laid out
-// with its key and count, so depth is visible before it is played.
+// Tool belt above the bricks: eight real tools, key + count + what it
+// does, clickable. Timed effects count down in the slot; a fired tool
+// flashes gold; a spent tool dims. Depth you can read before you play.
 function drawToolsRow(ctx, state, view) {
   const s = view.scale;
-  const warden = (state.guardians || []).length > 0;
-  const tools = [
-    ['BEAM', 'mouse / Q E'],
-    ['WALK', 'WASD / click'],
-    ['UNDO', `U \u00b7 ${state.undoStack.length}`],
-    ['AFTERGLOW', `${state.residualMax.toFixed(1)}s`],
-    warden ? ['WARDEN', state.caught ? `caught x${state.caught}` : 'on patrol!'] : ['RESTART', 'R'],
-  ];
-  const bw = 152 * s;
-  const gap = 8 * s;
-  const h = 46 * s;
+  const bw = 93 * s;
+  const gap = 6.86 * s;
+  const h = 48 * s;
   let x = 16 * s;
-  const y = view.h - 70 * s - 14 * s - h - 8 * s;
-  for (const [label, value] of tools) {
-    const danger = label === 'WARDEN';
+  const y = view.h - 66 * s - 38 * s - h - 40 * s;
+  for (const tool of TOOLS) {
+    const count = state.tools ? (state.tools[tool.id] || 0) : 0;
+    const active = state.toolFx ? (state.toolFx[tool.id] || 0) : 0;
+    const flash = state.toolFlash && state.toolFlash.id === tool.id
+      ? Math.max(0, 1 - state.toolFlash.age / 0.9) : 0;
+    const hover = state.hoverId === `tool-${tool.id}`;
     panel(ctx, x, y, bw, h, s);
-    if (danger) {
-      ctx.fillStyle = 'rgba(168,58,40,0.35)';
+    if (active > 0 || flash > 0 || hover) {
+      ctx.fillStyle = `rgba(232,185,92,${0.16 + flash * 0.4 + (hover ? 0.1 : 0)})`;
       ctx.beginPath();
       ctx.roundRect(x + 2 * s, y + 2 * s, bw - 4 * s, h - 4 * s, 8 * s);
       ctx.fill();
     }
+    if (active > 0) {
+      // Remaining-time bar along the slot floor.
+      ctx.fillStyle = PAL.lampDeep;
+      ctx.beginPath();
+      ctx.roundRect(x + 4 * s, y + h - 7 * s,
+        (bw - 8 * s) * Math.min(1, active / tool.seconds), 3.4 * s, 1.7 * s);
+      ctx.fill();
+    }
+    const dim = count <= 0 && active <= 0;
     ctx.textAlign = 'left';
-    ctx.fillStyle = danger ? '#FFB59A' : PAL.fog;
-    ctx.font = `700 ${11 * s}px Georgia, serif`;
-    ctx.fillText(label, x + 11 * s, y + 18 * s);
-    ctx.fillStyle = danger ? '#FFE8DC' : PAL.paper;
-    ctx.font = `700 ${14.5 * s}px Georgia, serif`;
-    ctx.fillText(value, x + 11 * s, y + 37 * s);
+    ctx.fillStyle = dim ? 'rgba(127,167,166,0.45)' : PAL.fog;
+    ctx.font = `700 ${10 * s}px Georgia, serif`;
+    ctx.fillText(`${tool.key} ${tool.name}`, x + 8 * s, y + 17 * s);
+    ctx.fillStyle = dim ? 'rgba(214,226,224,0.4)' : active > 0 ? PAL.lamp : PAL.paper;
+    ctx.font = `700 ${14 * s}px Georgia, serif`;
+    ctx.fillText(active > 0 ? `${active.toFixed(1)}s` : `x${count}`, x + 8 * s, y + 37 * s);
+    ctx.fillStyle = dim ? 'rgba(186,208,206,0.35)' : 'rgba(214,226,224,0.82)';
+    ctx.font = `italic ${9.5 * s}px Georgia, serif`;
+    const blurbW = ctx.measureText(tool.blurb).width;
+    if (blurbW < bw - 36 * s) ctx.fillText(tool.blurb, x + bw - 8 * s - blurbW, y + 37 * s);
+    if (state.mode === 'playing') {
+      state.hitZones.push({ id: `tool-${tool.id}`, x, y, w: bw, h });
+    }
     x += bw + gap;
   }
+}
+
+// Decision preview bar: shortest road priced live — exit steps, the
+// two best directions at this junction, portal savings, oil remaining.
+function drawDecisionBar(ctx, state, view) {
+  const s = view.scale;
+  const d = state.decision;
+  if (!d) return;
+  const w = 792 * s;
+  const h = 32 * s;
+  const x = 16 * s;
+  const y = view.h - 66 * s - 38 * s - 48 * s - 40 * s - h - 8 * s;
+  panel(ctx, x, y, w, h, s);
+  ctx.textAlign = 'left';
+  ctx.fillStyle = '#9ADCF2';
+  ctx.font = `700 ${13 * s}px Georgia, serif`;
+  const opts = d.options.map((o) =>
+    `${o.label} ${o.steps}${o.viaPortal ? ' via PORTAL' : o.viaIce ? ' via ICE' : ''}`).join('  ·  ');
+  const parts = [`EXIT ${d.steps >= 0 ? d.steps : '—'} STEPS`];
+  if (opts) parts.push(opts);
+  if (d.portalSaves > 0) parts.push(`PORTAL SAVES ${d.portalSaves} STEPS`);
+  parts.push(`OIL ${state.oil}/${state.level.oils.length}`);
+  ctx.fillText(parts.join('   ·   '), x + 14 * s, y + 21 * s);
+}
+
+// Scale strip along the very bottom of every screen: the size of the
+// game in true numbers, always on screen.
+function drawScaleStrip(ctx, state, view) {
+  const s = view.scale;
+  const h = 24 * s;
+  ctx.fillStyle = 'rgba(6,16,28,0.92)';
+  ctx.fillRect(0, view.h - h, view.w, h);
+  ctx.strokeStyle = 'rgba(232,185,92,0.5)';
+  ctx.lineWidth = 1.2 * s;
+  ctx.beginPath(); ctx.moveTo(0, view.h - h); ctx.lineTo(view.w, view.h - h); ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = PAL.lamp;
+  ctx.font = `700 ${13.5 * s}px Georgia, serif`;
+  ctx.fillText('124 NIGHTS  ·  12 FLOORS  ·  8 TOOLS  ·  DAILY HARBOR  ·  ENDLESS FOG  ·  TIME TRIAL  ·  372 LAMPS',
+    view.w / 2, view.h - 8 * s);
+  void state;
 }
 
 function drawChart(ctx, state, view, t) {
@@ -228,7 +304,7 @@ function drawChart(ctx, state, view, t) {
   const w = level.w * cell + 28 * s;
   const h = level.h * cell + 76 * s;
   const x = view.w - w - 18 * s;
-  const y = view.h - h - 18 * s;
+  const y = view.h - h - 42 * s;
   panel(ctx, x, y, w, h, s);
   const exploredCount = state.explored.size;
   const total = level.w * level.h;
@@ -261,6 +337,8 @@ function drawChart(ctx, state, view, t) {
       else if (ch === 'L') fill = PAL.lamp;
       else if (ch === 'H' || ch === 'S') fill = '#7A5A44';
       else if ('#KC*'.includes(ch)) fill = '#8E9C96';
+      else if (ch === 'T' || ch === 'U') fill = '#B28CFF';
+      else if (ch === 'I') fill = litNow ? '#D8F2FA' : '#6FA8BC';
       else if ('.FGo'.includes(ch)) fill = litNow ? PAL.lamp : residual ? '#C8A85C' : '#3E7A84';
       else if ('MNP'.includes(ch)) fill = '#BFD8D4';
       else fill = '#16303F';
@@ -299,7 +377,7 @@ function drawChart(ctx, state, view, t) {
   for (const patrol of state.guardians || []) {
     const span = Math.hypot(patrol.to[0] - patrol.from[0], patrol.to[1] - patrol.from[1]) || 1;
     const leg = span / 0.72;
-    const cyc = ((state.time / leg + (patrol.phase || 0)) % 2 + 2) % 2;
+    const cyc = (((state.wardenTime != null ? state.wardenTime : state.time) / leg + (patrol.phase || 0)) % 2 + 2) % 2;
     const f = cyc < 1 ? cyc : 2 - cyc;
     const gx = ox + (patrol.from[0] + (patrol.to[0] - patrol.from[0]) * f + 0.5) * cell;
     const gy2 = oy + (patrol.from[1] + (patrol.to[1] - patrol.from[1]) * f + 0.5) * cell;
@@ -308,6 +386,15 @@ function drawChart(ctx, state, view, t) {
     ctx.strokeStyle = '#FFE8DC';
     ctx.lineWidth = 1.3 * s;
     ctx.stroke();
+  }
+  if (state.anchor) {
+    const ax = ox + (state.anchor.x + 0.5) * cell;
+    const ay = oy + (state.anchor.y + 0.5) * cell;
+    ctx.strokeStyle = PAL.lamp;
+    ctx.lineWidth = 1.8 * s;
+    ctx.beginPath(); ctx.arc(ax, ay, 5 * s, 0, 6.283); ctx.stroke();
+    ctx.fillStyle = PAL.lamp;
+    ctx.beginPath(); ctx.arc(ax, ay, 1.8 * s, 0, 6.283); ctx.fill();
   }
   // Keeper marker, pulsing; exit ring so the goal survives at a glance.
   const kx = ox + (state.keeper.rx + 0.5) * cell;
@@ -369,7 +456,7 @@ function drawTeachBanner(ctx, state, view) {
   const w = Math.min(620 * s, view.w - 560 * s);
   if (w < 300 * s) return;
   const x = (view.w - w) / 2;
-  const y = view.h - 232 * s;
+  const y = view.h - 272 * s;
   ctx.save();
   ctx.globalAlpha = clamp(state.teachFade, 0, 1);
   panel(ctx, x, y, w, 72 * s, s);
@@ -416,91 +503,186 @@ function toggleRow(ctx, state, view, cx, y) {
   }
 }
 
+function modeButton(ctx, state, id, x, y, w, h, label, sub, s, primary = false) {
+  const hover = state.hoverId === id;
+  ctx.fillStyle = primary
+    ? (hover ? '#F06A50' : PAL.vermilion)
+    : (hover ? 'rgba(58,92,104,0.95)' : 'rgba(18,42,60,0.94)');
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 10 * s);
+  ctx.fill();
+  ctx.strokeStyle = primary ? PAL.lamp : 'rgba(232,185,92,0.65)';
+  ctx.lineWidth = 1.5 * s;
+  ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = primary ? '#FFF6E0' : PAL.paper;
+  ctx.font = `700 ${19 * s}px Georgia, serif`;
+  ctx.fillText(label, x + w / 2, y + 24 * s);
+  ctx.fillStyle = primary ? 'rgba(255,240,214,0.9)' : 'rgba(214,226,224,0.85)';
+  ctx.font = `italic ${12.5 * s}px Georgia, serif`;
+  ctx.fillText(sub, x + w / 2, y + 43 * s);
+  state.hitZones.push({ id, x, y, w, h });
+}
+
 function drawTitle(ctx, state, view, t) {
   const s = view.scale;
   ctx.fillStyle = 'rgba(6,18,30,0.55)';
   ctx.fillRect(0, 0, view.w, view.h);
   const cx = view.w / 2;
-  ctx.fillStyle = 'rgba(8,22,36,0.78)';
-  ctx.beginPath(); ctx.roundRect(cx - 440 * s, 52 * s, 880 * s, 252 * s, 14 * s); ctx.fill();
+  ctx.fillStyle = 'rgba(8,22,36,0.80)';
+  ctx.beginPath(); ctx.roundRect(cx - 470 * s, 24 * s, 940 * s, 214 * s, 14 * s); ctx.fill();
   ctx.strokeStyle = 'rgba(232,185,92,0.45)'; ctx.lineWidth = 1.4 * s; ctx.stroke();
   ctx.textAlign = 'center';
   ctx.fillStyle = PAL.fog;
-  ctx.font = `600 ${14 * s}px Georgia, serif`;
-  ctx.fillText('A  M A Z E  W H E R E  T H E  R O A D  I S  L I G H T', cx, 86 * s);
+  ctx.font = `600 ${13.5 * s}px Georgia, serif`;
+  ctx.fillText('A  M A Z E  W H E R E  T H E  R O A D  I S  L I G H T', cx, 54 * s);
   ctx.fillStyle = PAL.paper;
-  ctx.font = `700 ${64 * s}px Georgia, serif`;
-  ctx.fillText('Lanternfall Harbor', cx, 150 * s);
+  ctx.font = `700 ${58 * s}px Georgia, serif`;
+  ctx.fillText('Lanternfall Harbor', cx, 110 * s);
   ctx.fillStyle = PAL.lamp;
-  ctx.font = `italic 700 ${27 * s}px Georgia, serif`;
-  ctx.fillText('The Night Keeper of the Fog Harbor', cx, 194 * s);
+  ctx.font = `italic 700 ${24 * s}px Georgia, serif`;
+  ctx.fillText('The Night Keeper of the Fog Harbor', cx, 146 * s);
   ctx.fillStyle = 'rgba(226,236,234,0.94)';
-  ctx.font = `italic ${17.5 * s}px Georgia, serif`;
+  ctx.font = `italic ${16 * s}px Georgia, serif`;
   wrapText(ctx,
     'The fog-water only holds your weight while the lighthouse beam is on it. Turn the light, ' +
-    'lay the road, walk it before the afterglow dies — through mirrors, sail-shadow, fog and storm, ' +
-    'to the vermilion gate.',
-    cx, 232 * s, 780 * s, 25 * s, 3);
-  // Volume strip: the size of the game, in numbers, before you start.
+    'lay the road, walk it before the afterglow dies — to the vermilion gate.',
+    cx, 176 * s, 820 * s, 23 * s, 2);
+  // Volume strip: the size of the game, in true numbers, before you start.
   ctx.fillStyle = PAL.lamp;
   ctx.font = `700 ${17 * s}px Georgia, serif`;
-  ctx.fillText('18 NIGHTS  \u00b7  20\u00d713 MAZES  \u00b7  8 WARDEN PATROLS  \u00b7  54 LAMPS TO EARN', cx, 288 * s);
-  button(ctx, state, 'play', cx - 130 * s, 308 * s, 260 * s, 50 * s, 'Begin the watch', s, true);
-  // Level grid: eighteen nights, lamps earned, locked nights fogged.
+  ctx.fillText('124 NIGHTS  ·  12 FLOORS  ·  66 WARDEN PATROLS  ·  8 TOOLS  ·  372 LAMPS', cx, 222 * s);
+  // Four ways in: the watch, and the three modes.
+  const bw = 222 * s;
+  const gap = 12 * s;
+  const bx = cx - (bw * 4 + gap * 3) / 2;
+  const by = 250 * s;
+  const today = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  const dateStr = `${today.getFullYear()}-${pad(today.getMonth() + 1)}-${pad(today.getDate())}`;
+  const dailyBest = state.progress.daily && state.progress.daily[dateStr];
+  modeButton(ctx, state, 'play', bx, by, bw, 54 * s, 'Begin the watch',
+    `night ${Math.min(state.progress.unlocked, LEVELS.length - 1) + 1} of 124`, s, true);
+  modeButton(ctx, state, 'daily', bx + (bw + gap), by, bw, 54 * s, 'Daily Harbor',
+    dailyBest ? `today: ${dailyBest.lamps} lamps · ${formatTime(dailyBest.time)}` : `${dateStr} · one harbour`, s);
+  modeButton(ctx, state, 'endless', bx + (bw + gap) * 2, by, bw, 54 * s, 'Endless Fog',
+    state.progress.endlessBest ? `best score ${state.progress.endlessBest}` : 'depth after depth, scored', s);
+  modeButton(ctx, state, 'trial', bx + (bw + gap) * 3, by, bw, 54 * s, 'Time Trial',
+    state.progress.trialBest ? `best ${formatTime(state.progress.trialBest)} · 3 legs` : '3 harbours, one clock', s);
+  // Floor tabs: twelve floors, each a themed climb of ~10 nights.
+  const page = Math.min(11, Math.max(0, state.titlePage || 0));
+  const floor = FLOORS[page];
+  const tabW = 86 * s;
+  const tabGap = 6 * s;
+  const tabX = cx - (tabW * 12 + tabGap * 11) / 2;
+  const tabY = 312 * s;
+  FLOORS.forEach((f, fi) => {
+    const x = tabX + fi * (tabW + tabGap);
+    const active = fi === page;
+    const hover = state.hoverId === `page-${fi}`;
+    const floorUnlocked = f.from <= state.progress.unlocked;
+    ctx.fillStyle = active ? 'rgba(168,58,40,0.92)'
+      : hover ? 'rgba(58,92,104,0.95)'
+      : floorUnlocked ? 'rgba(18,42,60,0.92)' : 'rgba(24,40,52,0.72)';
+    ctx.beginPath(); ctx.roundRect(x, tabY, tabW, 34 * s, 8 * s); ctx.fill();
+    ctx.strokeStyle = active ? PAL.lamp : 'rgba(232,185,92,0.55)';
+    ctx.lineWidth = 1.4 * s; ctx.stroke();
+    ctx.textAlign = 'center';
+    ctx.fillStyle = active ? '#FFF6E0' : floorUnlocked ? PAL.paper : 'rgba(160,182,182,0.65)';
+    ctx.font = `700 ${13 * s}px Georgia, serif`;
+    ctx.fillText(`FLOOR ${fi + 1}`, x + tabW / 2, tabY + 15 * s);
+    ctx.font = `600 ${10.5 * s}px Georgia, serif`;
+    ctx.fillText(`${f.from + 1}-${f.to + 1}`, x + tabW / 2, tabY + 28 * s);
+    state.hitZones.push({ id: `page-${fi}`, x, y: tabY, w: tabW, h: 34 * s });
+  });
+  // Floor header: theme, focus, palette and lamps earned on this floor.
+  const floorLamps = LEVELS.slice(floor.from, floor.to + 1)
+    .reduce((n, _l, local) => n + (state.progress.lamps[floor.from + local] || 0), 0);
+  const floorTotal = (floor.to - floor.from + 1) * 3;
+  ctx.textAlign = 'center';
+  ctx.fillStyle = PAL.lamp;
+  ctx.font = `700 ${19 * s}px Georgia, serif`;
+  ctx.fillText(`FLOOR ${page + 1}/12 · ${floor.name} · NIGHTS ${floor.from + 1}-${floor.to + 1}`,
+    cx, 372 * s);
+  ctx.fillStyle = 'rgba(226,236,234,0.92)';
+  ctx.font = `italic ${13.5 * s}px Georgia, serif`;
+  ctx.fillText(`${floor.focus} · ${PALETTE_NAMES[page % 6]} · ${floorLamps}/${floorTotal} lamps`,
+    cx, 392 * s);
+  // Level grid for this floor.
   const cols = 6;
-  const bw = 118 * s;
-  const bh = 50 * s;
-  const gap = 8 * s;
-  const rows = Math.ceil(LEVELS.length / cols);
-  const gridW = cols * bw + (cols - 1) * gap;
+  const gw = 178 * s;
+  const gh = 54 * s;
+  const ggap = 8 * s;
+  const rows = 2;
+  const gridW = cols * gw + (cols - 1) * ggap;
   const gx = cx - gridW / 2;
-  const gy = 386 * s;
-  ctx.fillStyle = PAL.fog;
-  ctx.font = `600 ${12 * s}px Georgia, serif`;
-  ctx.fillText('E I G H T E E N   N I G H T S', cx, gy - 12 * s);
-  LEVELS.forEach((level, i) => {
-    const bx = gx + (i % cols) * (bw + gap);
-    const by = gy + Math.floor(i / cols) * (bh + gap);
+  const gy = 404 * s;
+  LEVELS.slice(floor.from, floor.to + 1).forEach((level, local) => {
+    const i = floor.from + local;
+    const cellX = gx + (local % cols) * (gw + ggap);
+    const cellY = gy + Math.floor(local / cols) * (gh + ggap);
     const unlocked = i <= state.progress.unlocked;
     const hover = state.hoverId === `level-${i}`;
     ctx.fillStyle = unlocked
       ? (hover ? 'rgba(58,92,104,0.95)' : 'rgba(18,42,60,0.92)')
       : 'rgba(24,40,52,0.72)';
     ctx.beginPath();
-    ctx.roundRect(bx, by, bw, bh, 9 * s);
+    ctx.roundRect(cellX, cellY, gw, gh, 9 * s);
     ctx.fill();
     ctx.strokeStyle = unlocked ? 'rgba(232,185,92,0.65)' : 'rgba(127,167,166,0.3)';
     ctx.lineWidth = 1.3 * s;
     ctx.stroke();
     ctx.textAlign = 'left';
     ctx.fillStyle = unlocked ? PAL.paper : 'rgba(160,182,182,0.6)';
-    const label = `${i + 1}. ${level.name.replace(/^The /, '')}`;
-    ctx.font = `700 ${13.5 * s}px Georgia, serif`;
-    if (ctx.measureText(label).width > bw - 16 * s) {
-      const cut = label.lastIndexOf(' ', Math.ceil(label.length / 2) + 4);
-      ctx.fillText(label.slice(0, cut), bx + 10 * s, by + 17 * s);
-      ctx.fillText(label.slice(cut + 1), bx + 10 * s, by + 31 * s);
-    } else {
-      ctx.fillText(label, bx + 10 * s, by + 21 * s);
+    ctx.font = `700 ${14 * s}px Georgia, serif`;
+    let label = `${i + 1}. ${level.name.replace(/^The /, '')}`;
+    while (ctx.measureText(label).width > gw - 16 * s && label.length > 4) {
+      label = label.slice(0, -2);
     }
+    if (label.length < `${i + 1}. ${level.name.replace(/^The /, '')}`.length) label += '…';
+    ctx.fillText(label, cellX + 10 * s, cellY + 21 * s);
     const lamps = state.progress.lamps[i] || 0;
-    const wrapped = ctx.measureText(label).width > bw - 16 * s;
     for (let j = 0; j < 3; j++) {
-      lampIcon(ctx, bx + (wrapped ? 74 : 20) * s + j * (wrapped ? 17 : 26) * s,
-        by + (wrapped ? 40 : 37) * s, (wrapped ? 5 : 6.5) * s, unlocked && j < lamps, s);
+      lampIcon(ctx, cellX + (18 + j * 22) * s, cellY + 42 * s, 5.6 * s,
+        unlocked && j < lamps, s);
     }
     if (!unlocked) {
       ctx.fillStyle = 'rgba(186,208,206,0.75)';
       ctx.font = `italic ${12 * s}px Georgia, serif`;
-      ctx.fillText('fogged', bx + 66 * s, by + 41 * s);
+      ctx.fillText('fogged', cellX + 92 * s, cellY + 46 * s);
+    } else {
+      const tag = ((level.wardens && level.wardens.length) ||
+        [3, 6, 7, 9, 12, 14, 15, 17].includes(i)) ? ['WARDEN', '#FF9A6B']
+        : level.portal ? ['PORTAL', '#C9A8FF']
+        : level.ice ? ['ICE', '#9ADCF2'] : null;
+      if (tag) {
+        ctx.fillStyle = tag[1];
+        ctx.font = `700 ${11 * s}px Georgia, serif`;
+        ctx.fillText(tag[0], cellX + 92 * s, cellY + 46 * s);
+      }
     }
-    if (unlocked) state.hitZones.push({ id: `level-${i}`, x: bx, y: by, w: bw, h: bh });
+    if (unlocked) state.hitZones.push({ id: `level-${i}`, x: cellX, y: cellY, w: gw, h: gh });
   });
-  toggleRow(ctx, state, view, cx, gy + rows * (bh + gap) + 8 * s);
+  // Floor progress bar + blurb.
+  const barW = 560 * s;
+  const barX = cx - barW / 2;
+  const barY = gy + rows * (gh + ggap) + 8 * s;
+  ctx.fillStyle = 'rgba(127,167,166,0.28)';
+  ctx.beginPath(); ctx.roundRect(barX, barY, barW, 9 * s, 4.5 * s); ctx.fill();
+  ctx.fillStyle = PAL.lampDeep;
+  ctx.beginPath();
+  ctx.roundRect(barX, barY, barW * Math.max(floorLamps / floorTotal, 0.02), 9 * s, 4.5 * s);
+  ctx.fill();
   ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(214,226,224,0.85)';
-  ctx.font = `${14 * s}px Georgia, serif`;
-  ctx.fillText('Mouse or Q/E turns the beam · WASD / arrows / click walks · U undo · R restart', cx, view.h - 26 * s);
+  ctx.fillStyle = 'rgba(226,236,234,0.92)';
+  ctx.font = `italic ${14 * s}px Georgia, serif`;
+  ctx.fillText(floor.blurb, cx, barY + 28 * s);
+  toggleRow(ctx, state, view, cx, barY + 40 * s);
+  ctx.textAlign = 'center';
+  ctx.fillStyle = 'rgba(214,226,224,0.9)';
+  ctx.font = `${13.5 * s}px Georgia, serif`;
+  ctx.fillText('Mouse or Q/E turns the beam · WASD / click walks · keys 1-8 tools · ←/→ floors · U undo · R restart',
+    cx, view.h - 36 * s);
   void t;
 }
 
@@ -521,6 +703,9 @@ function drawPause(ctx, state, view) {
   ctx.fillStyle = 'rgba(226,236,234,0.92)';
   ctx.font = `italic ${16 * s}px Georgia, serif`;
   wrapText(ctx, state.level.teach, cx, y + 98 * s, w - 70 * s, 23 * s, 3);
+  ctx.fillStyle = 'rgba(214,226,224,0.88)';
+  ctx.font = `${13.5 * s}px Georgia, serif`;
+  ctx.fillText('Tools 1-8: Anchor · Prism Shard · Oil · Fog Bell · Wedge · Decoy · Flare · Boots', cx, y + 160 * s);
   button(ctx, state, 'resume', cx - 150 * s, y + 176 * s, 300 * s, 50 * s, 'Resume', s, true);
   button(ctx, state, 'restart', cx - 150 * s, y + 238 * s, 144 * s, 46 * s, 'Restart', s);
   button(ctx, state, 'levels', cx + 6 * s, y + 238 * s, 144 * s, 46 * s, 'All nights', s);
@@ -532,39 +717,57 @@ function drawComplete(ctx, state, view, t) {
   ctx.fillStyle = 'rgba(6,18,30,0.58)';
   ctx.fillRect(0, 0, view.w, view.h);
   const cx = view.w / 2;
-  const w = 560 * s;
-  const h = 424 * s;
+  const w = 580 * s;
+  const h = 452 * s;
   const x = cx - w / 2;
   const y = view.h / 2 - h / 2;
   panel(ctx, x, y, w, h, s);
   ctx.textAlign = 'center';
   ctx.fillStyle = PAL.fog;
   ctx.font = `600 ${13 * s}px Georgia, serif`;
-  ctx.fillText(`NIGHT ${state.level.index + 1} · ${state.level.name.toUpperCase()}`, cx, y + 44 * s);
+  const floorInfo = floorForNight(state.level.index + 1);
+  const floorCleared = state.runMode === 'nights' &&
+    state.level.index === floorInfo.to;
+  const kicker = state.runMode === 'daily' ? `DAILY HARBOR · ${state.dailyDate}`
+    : state.runMode === 'endless' ? `ENDLESS FOG · DEPTH ${state.endlessDepth}`
+    : state.runMode === 'trial' ? `TIME TRIAL · LEG ${state.trialStage} OF 3`
+    : floorCleared
+      ? `FLOOR ${floorInfo.index + 1}/12 CLEARED · ${floorInfo.name.toUpperCase()}`
+      : `FLOOR ${floorInfo.index + 1}/12 · NIGHT ${state.level.index + 1}/124 · ${state.level.name.toUpperCase()}`;
+  ctx.fillText(kicker, cx, y + 42 * s);
   ctx.fillStyle = PAL.paper;
-  ctx.font = `700 ${40 * s}px Georgia, serif`;
-  ctx.fillText(state.level.dawn ? 'Dawn, keeper.' : 'The gate is reached', cx, y + 90 * s);
-  // The score, priced: your time against par, big enough to read.
+  ctx.font = `700 ${38 * s}px Georgia, serif`;
+  const headline = state.runMode === 'trial' && state.trialStage >= 3 ? 'Trial complete'
+    : state.runMode === 'endless' ? 'Deeper into the fog'
+    : state.level.dawn ? 'Dawn, keeper.'
+    : floorCleared ? `Floor ${floorInfo.index + 2} awaits`
+    : 'The gate is reached';
+  ctx.fillText(headline, cx, y + 86 * s);
   ctx.fillStyle = state.time <= state.level.par ? '#9FD8B4' : '#E8A37C';
-  ctx.font = `700 ${26 * s}px Georgia, serif`;
-  ctx.fillText(`${formatTime(state.time)}  vs  PAR ${formatTime(state.level.par)}` +
-    (state.time <= state.level.par ? '  \u2014  beaten' : '  \u2014  missed'), cx, y + 122 * s);
+  ctx.font = `700 ${25 * s}px Georgia, serif`;
+  const scoreLine = state.runMode === 'endless'
+    ? `SCORE ${state.endlessScore}  (+${state.lastEndlessGain || 0})`
+    : state.runMode === 'trial'
+      ? `TOTAL ${formatTime(state.trialTotal)}${state.trialStage >= 3 && state.progress.trialBest ? `  ·  BEST ${formatTime(state.progress.trialBest)}` : ''}`
+      : `${formatTime(state.time)}  vs  PAR ${formatTime(state.level.par)}` +
+        (state.time <= state.level.par ? '  —  beaten' : '  —  missed');
+  ctx.fillText(scoreLine, cx, y + 118 * s);
   // Lamps light one by one with an overshoot pop.
   for (let i = 0; i < 3; i++) {
     const lit = i < state.earnedLamps;
     const popT = clamp((state.completeAge - 0.35 - i * 0.32) / 0.3, 0, 1);
-    const r = 25 * s * (lit ? 0.4 + 0.6 * popT + Math.sin(popT * Math.PI) * 0.18 : 1);
-    lampIcon(ctx, cx - 86 * s + i * 86 * s, y + 176 * s, r, lit && popT > 0, s);
+    const r = 24 * s * (lit ? 0.4 + 0.6 * popT + Math.sin(popT * Math.PI) * 0.18 : 1);
+    lampIcon(ctx, cx - 82 * s + i * 82 * s, y + 168 * s, r, lit && popT > 0, s);
   }
-  ctx.font = `${17 * s}px Georgia, serif`;
   const rows = [
     ['Time', `${formatTime(state.time)}  (par ${formatTime(state.level.par)})`, state.time <= state.level.par],
     ['Steps', `${state.steps}`, true],
     ['Oil flasks', `${state.oil} / ${state.level.oils.length}`, state.oil >= state.level.oils.length],
     ['Charted', `${Math.round((state.explored.size / (state.level.w * state.level.h)) * 100)}%`, true],
+    ['Falls · caught', `${state.falls || 0} · ${state.caught || 0}`, !(state.falls || state.caught)],
   ];
   rows.forEach(([label, value, good], i) => {
-    const ry = y + 222 * s + i * 31 * s;
+    const ry = y + 214 * s + i * 30 * s;
     ctx.textAlign = 'left';
     ctx.fillStyle = PAL.fog;
     ctx.font = `600 ${15 * s}px Georgia, serif`;
@@ -574,11 +777,48 @@ function drawComplete(ctx, state, view, t) {
     ctx.font = `700 ${19 * s}px Georgia, serif`;
     ctx.fillText(value, x + w - 84 * s, ry);
   });
-  const last = state.level.index >= LEVELS.length - 1;
-  button(ctx, state, last ? 'levels' : 'next', cx - 160 * s, y + h - 72 * s, 200 * s, 50 * s,
-    last ? 'All nights' : 'Next night', s, true);
-  button(ctx, state, 'replay', cx + 56 * s, y + h - 72 * s, 104 * s, 50 * s, 'Replay', s);
+  const last = (state.runMode === 'nights' && state.level.index >= LEVELS.length - 1) ||
+    (state.runMode === 'trial' && state.trialStage >= 3) || state.runMode === 'daily';
+  const nextLabel = state.runMode === 'endless' ? `Depth ${state.endlessDepth + 1}`
+    : state.runMode === 'trial' && state.trialStage < 3 ? 'Next leg'
+    : last ? 'All floors'
+    : floorCleared ? `Floor ${floorInfo.index + 2}` : 'Next night';
+  button(ctx, state, last ? 'levels' : 'next', cx - 208 * s, y + h - 70 * s, 196 * s, 50 * s,
+    nextLabel, s, true);
+  button(ctx, state, 'replay', cx + 0 * s, y + h - 70 * s, 104 * s, 50 * s, 'Replay', s);
+  button(ctx, state, 'levels', cx + 116 * s, y + h - 70 * s, 104 * s, 50 * s, 'Nights', s);
   void t;
+}
+
+// Harbour intro card: the night's name arrives through the fog and
+// dissolves — a transition, never a blocker (no hit zone, 1.7s).
+function drawIntroCard(ctx, state, view) {
+  if (state.mode !== 'playing' || state.photo) return;
+  const age = state.transitionAge;
+  if (age == null || age > 1.7) return;
+  const s = view.scale;
+  const alpha = age < 0.35 ? age / 0.35 : clamp((1.7 - age) / 0.7, 0, 1);
+  const cx = view.w / 2;
+  const cy = view.h * 0.40;
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = 'rgba(8,22,36,0.72)';
+  ctx.beginPath(); ctx.roundRect(cx - 300 * s, cy - 58 * s, 600 * s, 116 * s, 14 * s); ctx.fill();
+  ctx.strokeStyle = 'rgba(232,185,92,0.55)'; ctx.lineWidth = 1.4 * s; ctx.stroke();
+  ctx.textAlign = 'center';
+  ctx.fillStyle = PAL.fog;
+  ctx.font = `600 ${13 * s}px Georgia, serif`;
+  const kicker = state.runMode === 'nights'
+    ? `FLOOR ${floorForNight(state.level.index + 1).index + 1}/12 · NIGHT ${state.level.index + 1}/124`
+    : state.level.sub.toUpperCase();
+  ctx.fillText(kicker, cx, cy - 26 * s);
+  ctx.fillStyle = PAL.paper;
+  ctx.font = `700 ${40 * s}px Georgia, serif`;
+  ctx.fillText(state.level.name, cx, cy + 16 * s);
+  ctx.fillStyle = PAL.lamp;
+  ctx.font = `italic ${16 * s}px Georgia, serif`;
+  ctx.fillText(state.level.sub, cx, cy + 42 * s);
+  ctx.restore();
 }
 
 function drawUrgencyVignette(ctx, state, view, t) {
@@ -597,17 +837,21 @@ export function drawHud(ctx, state, view, t) {
   state.hitZones = [];
   if (state.mode === 'title') {
     drawTitle(ctx, state, view, t);
+    drawScaleStrip(ctx, state, view);
     return;
   }
   drawLevelPlate(ctx, state, view);
   drawObjective(ctx, state, view, t);
   drawStatBricks(ctx, state, view, t);
   drawToolsRow(ctx, state, view);
+  drawDecisionBar(ctx, state, view);
   drawChart(ctx, state, view, t);
   drawControlsHint(ctx, state, view);
   drawTeachBanner(ctx, state, view);
+  drawIntroCard(ctx, state, view);
   if (state.mode === 'paused') drawPause(ctx, state, view);
   if (state.mode === 'complete') drawComplete(ctx, state, view, t);
+  drawScaleStrip(ctx, state, view);
 }
 
 export { mix };

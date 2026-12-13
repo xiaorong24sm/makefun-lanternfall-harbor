@@ -23,7 +23,7 @@ export function reflect(dirX, dirY, plate) {
   return plate === '/' ? [-dirY, -dirX] : [dirY, dirX];
 }
 
-function marchRay(level, ox, oy, angle, energy, fogBlobs, lit, segments, depth) {
+function marchRay(level, ox, oy, angle, energy, fogBlobs, lit, segments, depth, fogImmune = false) {
   let dx = Math.cos(angle);
   let dy = Math.sin(angle);
   let x = ox;
@@ -41,11 +41,11 @@ function marchRay(level, ox, oy, angle, energy, fogBlobs, lit, segments, depth) 
     const ch = cellAt(level, cx, cy);
     // Distance falloff, then fog: banks and drifting blobs drink the beam.
     e -= STEP / BEAM_RANGE;
-    if (ch === 'F') e -= STEP * 0.07;
+    if (ch === 'F' && !fogImmune) e -= STEP * 0.07; // Fog Bell tool: fog lets go
     for (const blob of fogBlobs) {
       const ddx = x - blob.x;
       const ddy = y - blob.y;
-      if (ddx * ddx + ddy * ddy < blob.r * blob.r) e -= STEP * 0.09;
+      if (!fogImmune && ddx * ddx + ddy * ddy < blob.r * blob.r) e -= STEP * 0.09;
     }
     if (e <= MIN_ENERGY) break;
     if (x < -1.6 || y < -1.6 || x > level.w + 1.6 || y > level.h + 1.6) break;
@@ -65,8 +65,8 @@ function marchRay(level, ox, oy, angle, energy, fogBlobs, lit, segments, depth) 
       segments.push({ x1: segStart.x, y1: segStart.y, x2: x, y2: y, energy: segEnergy });
       lastMirror = key;
       // The prism forks the ray; the two children carry slightly less light.
-      marchRay(level, x, y, Math.atan2(dy, dx) - 0.42, e * 0.92, fogBlobs, lit, segments, depth + 1);
-      marchRay(level, x, y, Math.atan2(dy, dx) + 0.42, e * 0.92, fogBlobs, lit, segments, depth + 1);
+      marchRay(level, x, y, Math.atan2(dy, dx) - 0.42, e * 0.92, fogBlobs, lit, segments, depth + 1, fogImmune);
+      marchRay(level, x, y, Math.atan2(dy, dx) + 0.42, e * 0.92, fogBlobs, lit, segments, depth + 1, fogImmune);
       return;
     } else if (BLOCKERS.has(ch) && !(cx === level.lighthouse.x && cy === level.lighthouse.y)) {
       break; // house, sail or tower: the shadow starts here
@@ -81,7 +81,7 @@ function marchRay(level, ox, oy, angle, energy, fogBlobs, lit, segments, depth) 
 // Trace the whole cone at `angle`. Returns { lit: Map<key, energy>,
 // segments: [...] } where segments are the centre-ray paths (for drawing)
 // and lit covers every cell any ray in the cone touched.
-export function traceBeam(level, angle, fogBlobs = []) {
+export function traceBeam(level, angle, fogBlobs = [], opts = {}) {
   const lit = new Map();
   const segments = [];
   const ox = level.lighthouse.x + 0.5;
@@ -93,7 +93,7 @@ export function traceBeam(level, angle, fogBlobs = []) {
     // Only the centre ray and the two rim rays contribute drawn segments;
     // the rest exist to decide which cells are lit.
     const sink = (i === 0 || i === RAYS - 1 || i === (RAYS - 1) / 2) ? segments : [];
-    marchRay(level, ox, oy, a, edgeFade, fogBlobs, lit, sink, 0);
+    marchRay(level, ox, oy, a, edgeFade, fogBlobs, lit, sink, 0, !!opts.fogImmune);
   }
   return { lit, segments };
 }

@@ -1,4 +1,7 @@
-// The eighteen hand-built nights of Lanternfall Harbor.
+// The one hundred and twenty-four nights of Lanternfall Harbor:
+// eighteen hand-built harbours below, then one hundred and six seeded
+// harbours from generator.js (nights 19-124 in twelve floors, mechanics
+// stacking as the watch deepens).
 //
 // Legend (one character per harbour cell):
 //   L lighthouse (beam origin, blocked)    K keeper start (solid quay)
@@ -10,12 +13,16 @@
 //   H fisher house (blocked, cuts the beam)  S tall sail (blocked, cuts the beam)
 //   R reef rock (blocked, beam passes over)  ~ deep channel (never walkable)
 //   M mirror '/'   N mirror '\'   P prism (splits the beam in two)
+//   T/U twin portal rings (solid pads, step on one to arrive at the other)
+//   I ice slick: a bridge cell that slides you straight until stone
 //
 // Maps are 20x13 harbours. Every map is checked by the level validator: flood-fill from the keeper
 // to the exit treating bridge cells as walkable-when-lit, plus a 720-angle
 // beam sweep proving every reachable bridge cell can actually be lit.
 
-export const LEVELS = [
+import { generatedNights, floorForNight } from './generator.js';
+
+export const HAND_LEVELS = [
   {
     name: 'First Light', sub: 'light the way', par: 70, residual: 9,
     teach: 'Aim the lighthouse beam with the mouse (or Q / E). Fog-water only holds your weight while the light is on it — light the way, then walk. WASD / arrows / click to move.',
@@ -360,13 +367,20 @@ export const LEVELS = [
   },
 ];
 
-export const SOLID = new Set(['#', 'K', 'X', 'C', '*']);
-export const BRIDGE = new Set(['.', 'F', 'G', 'o']);
+export const LEVELS = [...HAND_LEVELS, ...generatedNights()];
+
+export const SOLID = new Set(['#', 'K', 'X', 'C', '*', 'T', 'U']);
+export const BRIDGE = new Set(['.', 'F', 'G', 'o', 'I']);
 export const BLOCKERS = new Set(['H', 'S', 'L']); // tall: cut the beam
 export const IMPASSABLE = new Set(['H', 'S', 'R', 'L', 'M', 'N', 'P', '~']);
 
 export function parseLevel(index) {
-  const def = LEVELS[index];
+  return parseLevelDef(LEVELS[index], index);
+}
+
+// Parse any level definition — a campaign night, or a Daily / Endless /
+// Time Trial harbour from generator.js — into the runtime level shape.
+export function parseLevelDef(def, index = 0) {
   const rows = def.map;
   const h = rows.length;
   const w = rows[0].length;
@@ -375,6 +389,7 @@ export function parseLevel(index) {
   let exit = null;
   let lighthouse = null;
   const oils = [];
+  const portals = {};
   for (let y = 0; y < h; y++) {
     for (let x = 0; x < w; x++) {
       const ch = rows[y][x];
@@ -383,13 +398,26 @@ export function parseLevel(index) {
       if (ch === 'X') exit = { x, y };
       if (ch === 'L') lighthouse = { x, y };
       if (ch === 'o' || ch === '*') oils.push({ x, y });
+      if (ch === 'T' || ch === 'U') portals[ch] = { x, y };
     }
   }
-  return { ...def, index, w, h, cells, start, exit, lighthouse, oils };
+  return { ...def, index, w, h, cells, start, exit, lighthouse, oils, portals,
+    palette: def.palette != null ? def.palette : floorForNight(index + 1).palette };
 }
 
 export const cellAt = (level, x, y) =>
   x < 0 || y < 0 || x >= level.w || y >= level.h ? '~' : level.cells[y * level.w + x];
+
+// Neighbours of a cell, including the portal jump between twin rings.
+export function neighbours(level, x, y) {
+  const out = [[x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]];
+  const { T, U } = level.portals || {};
+  if (T && U) {
+    if (x === T.x && y === T.y) out.push([U.x, U.y]);
+    if (x === U.x && y === U.y) out.push([T.x, T.y]);
+  }
+  return out;
+}
 
 // Static reachability: bridge cells count as walkable (they are, while lit).
 export function floodReachable(level) {
@@ -398,9 +426,7 @@ export function floodReachable(level) {
   seen.add(level.start.y * level.w + level.start.x);
   while (queue.length) {
     const { x, y } = queue.pop();
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = x + dx;
-      const ny = y + dy;
+    for (const [nx, ny] of neighbours(level, x, y)) {
       const key = ny * level.w + nx;
       if (seen.has(key)) continue;
       const ch = cellAt(level, nx, ny);
@@ -421,9 +447,7 @@ export function shortestPath(level) {
     const { x, y } = queue.shift();
     const d = dist.get(y * level.w + x);
     if (x === level.exit.x && y === level.exit.y) return d;
-    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const nx = x + dx;
-      const ny = y + dy;
+    for (const [nx, ny] of neighbours(level, x, y)) {
       const key = ny * level.w + nx;
       if (dist.has(key)) continue;
       const ch = cellAt(level, nx, ny);

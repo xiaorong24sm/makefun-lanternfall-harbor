@@ -9,7 +9,10 @@
 // vermilion gate. Every run is timed, step-counted, oil-counted and charted
 // on a map that fills as you explore.
 
-import { LEVELS, parseLevel, cellAt, SOLID, BRIDGE } from './levels.js';
+import { LEVELS, parseLevel, parseLevelDef, cellAt, SOLID, BRIDGE } from './levels.js';
+import { dailyDef, endlessDef, trialDef, floorForNight } from './generator.js';
+import { TOOLS, freshToolBelt, toolByKey, toolById } from './tools.js';
+import { decisionPreview } from './decision.js';
 import { traceBeam } from './beam.js';
 import { makeView, drawWorld, makeDecor, unproject, project } from './render-world.js';
 import { drawHud, formatTime } from './hud.js';
@@ -36,10 +39,13 @@ function loadProgress() {
         unlocked: clamp(data.unlocked || 0, 0, LEVELS.length - 1),
         lamps: Array.isArray(data.lamps) ? data.lamps : [],
         best: data.best || {},
+        daily: data.daily || {},
+        endlessBest: data.endlessBest || 0,
+        trialBest: data.trialBest || 0,
       };
     }
   } catch { /* private mode: play without saving */ }
-  return { unlocked: 0, lamps: [], best: {} };
+  return { unlocked: 0, lamps: [], best: {}, daily: {}, endlessBest: 0, trialBest: 0 };
 }
 function saveProgress() {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(state.progress)); } catch { /* ignore */ }
@@ -95,7 +101,28 @@ const state = {
   checkpoint: null,
   route: [],            // charted route: every cell walked, drawn gold
   guardians: [],        // warden patrols on this night (see guardian.js)
+  wardenTime: 0,        // patrol clock; the Gull Decoy freezes it
   caught: 0,            // times marched back by a warden
+  falls: 0,             // times the road melted under the keeper
+  // Run modes: 'nights' (the 36), 'daily', 'endless', 'trial'.
+  runMode: 'nights',
+  dailyDate: '',
+  endlessDepth: 1,
+  endlessScore: 0,
+  endlessSeed: '',
+  trialStage: 1,
+  trialTotal: 0,
+  trialSeed: '',
+  // Tool belt (tools.js): counts plus seconds left on timed effects.
+  tools: freshToolBelt(),
+  toolFx: { prism: 0, bell: 0, wedge: 0, decoy: 0, boots: 0 },
+  anchor: null,         // dropped anchor checkpoint {x, y}
+  toolFlash: null,      // {id, age} HUD feedback when a tool fires
+  transitionAge: 9,     // seconds since this harbour faded in
+  portalCooldown: 0,    // seconds before a portal ring can fire again
+  titlePage: 0,         // floor page on the title screen (0-11)
+  decision: null,       // shortest-road preview from the keeper's cell
+  decisionCell: '',
   catchGrace: 0,        // seconds of grace after a catch / splash
   undoStack: [],
   fogBlobs: [],
@@ -123,6 +150,7 @@ const state = {
   mouse: { x: 0, y: 0, down: false },
 };
 state.decor = makeDecor(state.level);
+state.titlePage = floorForNight(state.progress.unlocked + 1).index;
 
 let view = makeView(1280, 720, state.level);
 let clock = 0;
@@ -164,11 +192,20 @@ function exploreAround(x, y, radius = 2.6) {
 }
 
 function updateBeam() {
-  state.fogBlobs = fogBlobsAt(clock);
+  state.fogBlobs = state.toolFx.bell > 0 ? [] : fogBlobsAt(clock);
   const jitter = state.level.storm && !state.photo
     ? Math.sin(clock * 7.3) * 0.006 + Math.sin(clock * 13.1) * 0.004
     : 0;
-  const { lit, segments } = traceBeam(state.level, state.beamAngle + jitter, state.fogBlobs);
+  const beamOpts = { fogImmune: state.toolFx.bell > 0 };
+  const { lit, segments } = traceBeam(state.level, state.beamAngle + jitter, state.fogBlobs, beamOpts);
+  if (state.toolFx.prism > 0) {
+    // Prism Shard: a second cone forked +32 degrees off the main beam.
+    const fork = traceBeam(state.level, state.beamAngle + jitter + 0.56, state.fogBlobs, beamOpts);
+    for (const [key, energy] of fork.lit) {
+      if (energy > (lit.get(key) || 0)) lit.set(key, energy);
+    }
+    segments.push(...fork.segments);
+  }
   const lh = state.level.lighthouse;
   for (const seg of segments) {
     seg.fromLens = Math.hypot(seg.x1 - (lh.x + 0.5), seg.y1 - (lh.y + 0.5)) < 0.01;
@@ -230,12 +267,68 @@ function cellWalkable(x, y) {
   if (!BRIDGE.has(ch)) return false;
   const key = y * state.level.w + x;
   if ((state.lit.get(key) || 0) > 0.03) return true;
-  if (ch === 'G') return false;
+  if (ch === 'G') return state.toolFx.wedge > 0; // Tide Wedge holds it
   return (state.residual.get(key) || 0) > 0;
 }
 
+function todayStr() {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function weekSeed() {
+  const d = new Date();
+  const jan1 = new Date(d.getFullYear(), 0, 1);
+  const week = Math.ceil(((d - jan1) / 86400000 + jan1.getDay() + 1) / 7);
+  return `${d.getFullYear()}-W${week}`;
+}
+
 function startLevel(index, mode = 'playing') {
-  state.level = parseLevel(clamp(index, 0, LEVELS.length - 1));
+  state.runMode = 'nights';
+  beginLevel(parseLevel(clamp(index, 0, LEVELS.length - 1)), mode);
+}
+
+function startDaily(dateStr = todayStr()) {
+  state.runMode = 'daily';
+  state.dailyDate = dateStr;
+  beginLevel(parseLevelDef(dailyDef(dateStr), 0), 'playing');
+}
+
+function startEndless(depth = 1, score = 0, seed = null) {
+  state.runMode = 'endless';
+  state.endlessDepth = depth;
+  state.endlessScore = score;
+  state.endlessSeed = seed || `run-${Date.now().toString(36)}`;
+  beginLevel(parseLevelDef(endlessDef(state.endlessSeed, depth), depth - 1), 'playing');
+}
+
+function startTrial(stage = 1, total = 0, seed = null) {
+  state.runMode = 'trial';
+  state.trialStage = stage;
+  state.trialTotal = total;
+  state.trialSeed = seed || weekSeed();
+  beginLevel(parseLevelDef(trialDef(state.trialSeed, stage), stage - 1), 'playing');
+}
+
+// Restart / replay whatever harbour is on screen, in its own mode.
+function restartCurrent() {
+  if (state.runMode === 'daily') startDaily(state.dailyDate);
+  else if (state.runMode === 'endless') {
+    startEndless(state.endlessDepth, state.endlessScore - state.lastEndlessGain, state.endlessSeed);
+  } else if (state.runMode === 'trial') {
+    startTrial(state.trialStage,
+      state.trialTotal - (state.trialCounted ? state.time : 0), state.trialSeed);
+  } else startLevel(state.level.index);
+}
+
+function updateDecision() {
+  state.decision = decisionPreview(
+    state.level, state.keeper, Math.max(0, state.level.oils.length - state.oil));
+  state.decisionCell = `${state.keeper.x},${state.keeper.y},${state.oil}`;
+}
+
+function beginLevel(level, mode = 'playing') {
+  state.level = level;
   state.decor = makeDecor(state.level);
   state.mode = mode;
   state.keeper = {
@@ -245,8 +338,18 @@ function startLevel(index, mode = 'playing') {
   resetKeeperAnim();
   state.checkpoint = { ...state.level.start };
   state.route = [{ ...state.level.start }];
-  state.guardians = guardiansForLevel(state.level.index);
+  state.guardians = guardiansForLevel(state.level.index, state.level);
   state.caught = 0;
+  state.falls = 0;
+  state.wardenTime = 0;
+  state.tools = freshToolBelt();
+  state.toolFx = { prism: 0, bell: 0, wedge: 0, decoy: 0, boots: 0 };
+  state.anchor = null;
+  state.toolFlash = null;
+  state.lastEndlessGain = 0;
+  state.trialCounted = false;
+  state.transitionAge = 0;
+  state.portalCooldown = 0;
   state.catchGrace = 0;
   state.residualMax = state.level.residual;
   state.residual = new Map();
@@ -271,6 +374,7 @@ function startLevel(index, mode = 'playing') {
   state.meltWarnCooldown = 0;
   audio.setTension(false);
   audio.setMood(state.level.dawn ? 'dawn' : state.level.storm ? 'storm' : 'calm');
+  updateDecision();
   exploreAround(state.keeper.x, state.keeper.y, 3);
   exploreAround(state.level.exit.x, state.level.exit.y, 1.2); // the gate glows: charted from afar
   updateBeam();
@@ -294,6 +398,9 @@ function snapshot() {
     residualMax: state.residualMax,
     checkpoint: { ...state.checkpoint },
     routeLength: state.route.length,
+    tools: { ...state.tools },
+    anchor: state.anchor ? { ...state.anchor } : null,
+    portalCooldown: state.portalCooldown,
   };
 }
 
@@ -370,7 +477,9 @@ function tryMove(dx, dy, chained = false) {
   state.moveDir = { x: dx, y: dy };
   state.moveChained = chained;
   state.moveFootfalls = 0;
-  state.moveDur = chained ? MOVE_DUR_CHAIN : MOVE_DUR_REST;
+  state.moveDur = (chained ? MOVE_DUR_CHAIN : MOVE_DUR_REST) *
+    (state.toolFx.boots > 0 ? 0.62 : 1) *
+    (cellAt(state.level, state.keeper.x, state.keeper.y) === 'I' ? 0.72 : 1);
   state.moveAnim = 1;
   state.keeperAnim.dirX = dx;
   state.keeperAnim.dirY = dy;
@@ -429,6 +538,32 @@ function footfall(which) {
 function arriveKeeper() {
   const fx = state.landFx;
   state.landFx = null;
+  // Portal rings: arriving on one twin sends you to the other, with a
+  // cooldown so the far ring does not bounce you straight back.
+  const here = cellAt(state.level, state.keeper.x, state.keeper.y);
+  if ((here === 'T' || here === 'U') && state.portalCooldown > 0) {
+    popups.add(state.keeper.x + 0.5, state.keeper.y + 0.5,
+      'the ring is recharging', '#DCC8FF');
+  }
+  if ((here === 'T' || here === 'U') && state.portalCooldown <= 0 &&
+      state.level.portals && state.level.portals.T && state.level.portals.U) {
+    const dest = here === 'T' ? state.level.portals.U : state.level.portals.T;
+    particles.spawn(state.keeper.x + 0.5, state.keeper.y + 0.5, 0.9,
+      { count: 26, color: '#C9A8FF', speed: 2.0, life: 0.8, size: 2.6 });
+    state.keeper.x = dest.x;
+    state.keeper.y = dest.y;
+    state.keeper.rx = dest.x;
+    state.keeper.ry = dest.y;
+    state.route.push({ x: dest.x, y: dest.y });
+    state.portalCooldown = 1.4;
+    state.keeperOnBridge = false;
+    exploreAround(dest.x, dest.y);
+    particles.spawn(dest.x + 0.5, dest.y + 0.5, 0.9,
+      { count: 26, color: '#C9A8FF', speed: 2.0, life: 0.8, size: 2.6 });
+    popups.add(dest.x + 0.5, dest.y + 0.5, 'through the violet ring', '#DCC8FF');
+    audio.prismShimmer();
+    announce('Through the violet portal ring to its twin across the harbour.');
+  }
   if (!fx || !fx.oil) return;
   audio.oilPickup();
   particles.spawn(fx.x + 0.5, fx.y + 0.5, 0.7, { count: 16, color: '#E8B95C', speed: 1.5, life: 0.8, size: 2.6 });
@@ -464,6 +599,18 @@ function updateKeeperMove(dt) {
       state.pendingUndo = false;
       undo();
       break;
+    }
+    // Ice slick: the slide outranks steering — straight on until the
+    // next cell cannot hold you.
+    if (cellAt(state.level, state.keeper.x, state.keeper.y) === 'I') {
+      const dir = state.moveDir;
+      if (cellWalkable(state.keeper.x + dir.x, state.keeper.y + dir.y)) {
+        state.bufferedMove = null;
+        if (!tryMove(dir.x, dir.y, true)) break;
+        continue;
+      }
+      popups.add(state.keeper.x + 0.5, state.keeper.y + 0.5,
+        'the ice lets go', '#BFE8F2');
     }
     // Chain: a fresh buffered press first, else the held direction.
     let next = null;
@@ -525,12 +672,16 @@ function undo() {
   state.oilsTaken = new Set(snap.oilsTaken);
   state.residualMax = snap.residualMax;
   state.checkpoint = snap.checkpoint;
+  if (snap.tools) state.tools = { ...snap.tools };
+  state.anchor = snap.anchor || null;
+  state.portalCooldown = snap.portalCooldown || 0;
   if (snap.routeLength) state.route.length = snap.routeLength;
   audio.uiClick();
   updateLampPreview();
 }
 
 function fallInHarbour() {
+  state.falls++;
   const { x, y } = state.keeper;
   audio.splash();
   audio.fail();
@@ -582,6 +733,70 @@ function caughtByGuardian() {
   announce('Caught by the warden. Back to the last lamp, plus five seconds. Time the gap in his patrol.');
 }
 
+// Fire one tool from the belt (keys 1-8 or clicking its HUD slot).
+// Returns true when the tool actually fired and a charge was spent.
+function useTool(id) {
+  if (state.mode !== 'playing') return false;
+  const tool = toolById(id);
+  if (!tool || (state.tools[id] || 0) <= 0) {
+    if (tool) popups.add(state.keeper.x + 0.5, state.keeper.y + 0.5,
+      `${tool.name.toLowerCase()} spent`, '#BFD8D4');
+    return false;
+  }
+  const kx = state.keeper.x;
+  const ky = state.keeper.y;
+  const announceTool = (text) => {
+    popups.add(kx + 0.5, ky + 0.5, text);
+    announce(text);
+  };
+  if (id === 'anchor') {
+    if (!SOLID.has(cellAt(state.level, kx, ky))) {
+      popups.add(kx + 0.5, ky + 0.5, 'anchor needs stone', '#BFD8D4');
+      return false;
+    }
+    state.anchor = { x: kx, y: ky };
+    state.checkpoint = { x: kx, y: ky };
+    announceTool('anchor dropped · checkpoint here');
+    audio.bell();
+  } else if (id === 'prism') {
+    state.toolFx.prism = tool.seconds;
+    announceTool('prism shard · beam forked');
+    audio.prismShimmer();
+  } else if (id === 'oil') {
+    state.residualMax = Math.min(state.residualMax + 2.5, 12);
+    announceTool('oil draught · afterglow +2.5s');
+    audio.oilPickup();
+  } else if (id === 'bell') {
+    state.toolFx.bell = tool.seconds;
+    announceTool('fog bell · the fog lets go');
+    audio.bell();
+    audio.foghorn();
+  } else if (id === 'wedge') {
+    state.toolFx.wedge = tool.seconds;
+    announceTool('tide wedge · gates held open');
+    audio.gateOpen();
+  } else if (id === 'decoy') {
+    state.toolFx.decoy = tool.seconds;
+    announceTool('gull decoy · wardens stare');
+    audio.alarm();
+  } else if (id === 'flare') {
+    exploreAround(kx, ky, 6);
+    exploreAround(state.level.exit.x, state.level.exit.y, 2.4);
+    announceTool('chart flare · harbour charted');
+    audio.mirrorChime();
+  } else if (id === 'boots') {
+    state.toolFx.boots = tool.seconds;
+    announceTool('swift boots · walk faster');
+    audio.crystallise();
+  }
+  state.tools[id]--;
+  state.toolFlash = { id, age: 0 };
+  particles.spawn(kx + 0.5, ky + 0.5, 0.9,
+    { count: 18, color: '#F6E7A8', speed: 1.7, life: 0.7, size: 2.4 });
+  updateBeam();
+  return true;
+}
+
 function completeLevel() {
   state.mode = 'complete';
   state.completeAge = 0;
@@ -590,25 +805,64 @@ function completeLevel() {
   if (state.time <= state.level.par) lamps++;
   state.earnedLamps = lamps;
   const i = state.level.index;
-  state.progress.lamps[i] = Math.max(state.progress.lamps[i] || 0, lamps);
-  state.progress.unlocked = Math.max(state.progress.unlocked, Math.min(i + 1, LEVELS.length - 1));
-  const prevBest = state.progress.best[i];
-  if (!prevBest || state.time < prevBest) state.progress.best[i] = Math.round(state.time * 10) / 10;
+  const chartedPct = Math.round((state.explored.size / (state.level.w * state.level.h)) * 100);
+  if (state.runMode === 'nights') {
+    state.progress.lamps[i] = Math.max(state.progress.lamps[i] || 0, lamps);
+    state.progress.unlocked = Math.max(state.progress.unlocked, Math.min(i + 1, LEVELS.length - 1));
+    const prevBest = state.progress.best[i];
+    if (!prevBest || state.time < prevBest) state.progress.best[i] = Math.round(state.time * 10) / 10;
+  } else if (state.runMode === 'daily') {
+    const prev = state.progress.daily[state.dailyDate];
+    if (!prev || lamps > prev.lamps || state.time < prev.time) {
+      state.progress.daily[state.dailyDate] =
+        { lamps, time: Math.round(state.time * 10) / 10 };
+    }
+  } else if (state.runMode === 'endless') {
+    // Depth, oil, chart and speed build the score; falls and wardens tax it.
+    const gain = Math.max(120, 600 + state.endlessDepth * 60 + state.oil * 120 +
+      chartedPct * 4 + Math.max(0, Math.round(state.level.par - state.time)) * 2 -
+      state.falls * 150 - state.caught * 150);
+    state.lastEndlessGain = gain;
+    state.endlessScore += gain;
+    state.progress.endlessBest = Math.max(state.progress.endlessBest, state.endlessScore);
+  } else if (state.runMode === 'trial') {
+    state.trialTotal += state.time;
+    state.trialCounted = true;
+    if (state.trialStage >= 3 &&
+        (!state.progress.trialBest || state.trialTotal < state.progress.trialBest)) {
+      state.progress.trialBest = Math.round(state.trialTotal * 10) / 10;
+    }
+  }
   saveProgress();
   audio.setTension(false);
   state.urgent = false;
-  audio.victory(lamps, i >= LEVELS.length - 1);
+  audio.victory(lamps, state.runMode === 'nights' && i >= LEVELS.length - 1);
   state.flash = state.settings.reduceFlash ? 0 : 0.5;
   const exit = state.level.exit;
   particles.spawn(exit.x + 0.5, exit.y + 0.5, 1.6, { count: 60, color: '#F6E7A8', speed: 2.6, life: 1.5, size: 3 });
   particles.spawn(exit.x + 0.5, exit.y + 0.5, 1.2, { count: 30, color: '#E2543C', speed: 2.0, life: 1.3, size: 2.6 });
-  announce(`Night ${i + 1} complete in ${formatTime(state.time)}, ${state.steps} steps, ${lamps} lamps.`);
+  announce(`${state.level.name} complete in ${formatTime(state.time)}, ${state.steps} steps, ${lamps} lamps.`);
 }
 
 // One fixed simulation step. advanceTime() drives this directly for tests;
 // the animation loop feeds it real frame time in small slices.
 function step(dt) {
   clock += dt;
+  state.transitionAge += dt;
+  if (state.toolFlash) {
+    state.toolFlash.age += dt;
+    if (state.toolFlash.age > 0.9) state.toolFlash = null;
+  }
+  if (state.mode === 'playing') {
+    if (state.decisionCell !== `${state.keeper.x},${state.keeper.y},${state.oil}`) {
+      updateDecision();
+    }
+    for (const id of Object.keys(state.toolFx)) {
+      state.toolFx[id] = Math.max(0, state.toolFx[id] - dt);
+    }
+    if (state.toolFx.decoy <= 0) state.wardenTime += dt;
+    state.portalCooldown = Math.max(0, state.portalCooldown - dt);
+  }
   state.crystalliseCooldown = Math.max(0, state.crystalliseCooldown - dt);
   if (state.hitStop > 0) {
     state.hitStop -= dt;
@@ -671,7 +925,7 @@ function step(dt) {
     // The warden's beat: caught on his cell, marched back to the lamp.
     state.catchGrace = Math.max(0, state.catchGrace - dt);
     if (state.mode === 'playing' && state.catchGrace <= 0 && state.guardians.length
-        && state.guardians.some((patrol) => guardianCatches(patrol, state.time, state.keeper))) {
+        && state.guardians.some((patrol) => guardianCatches(patrol, state.wardenTime, state.keeper))) {
       caughtByGuardian();
     }
     updateLampPreview();
@@ -772,6 +1026,12 @@ function draw() {
   }
   drawHud(ctx, state, view, clock);
   drawFinish(ctx, view, state.settings.reduceFlash);
+  // Harbour fade-in: every level / mode change arrives through fog.
+  if (state.transitionAge < 0.55 && !state.photo) {
+    const f = 1 - state.transitionAge / 0.55;
+    ctx.fillStyle = `rgba(6,18,30,${(f * f * 0.92).toFixed(3)})`;
+    ctx.fillRect(0, 0, view.w, view.h);
+  }
 }
 
 let lastFrame = performance.now();
@@ -796,11 +1056,28 @@ function handleAction(id) {
   audio.unlock();
   audio.uiClick();
   if (id === 'play') startLevel(Math.min(state.progress.unlocked, LEVELS.length - 1));
+  else if (id === 'daily') startDaily();
+  else if (id === 'endless') startEndless(1, 0);
+  else if (id === 'trial') startTrial(1, 0);
+  else if (id.startsWith('page-')) {
+    state.titlePage = clamp(Number(id.slice(5)) || 0, 0, 11);
+  }
+  else if (id.startsWith('tool-')) useTool(id.slice(5));
   else if (id.startsWith('level-')) startLevel(Number(id.slice(6)));
   else if (id === 'resume') state.mode = 'playing';
-  else if (id === 'restart' || id === 'replay') startLevel(state.level.index);
-  else if (id === 'levels') { startLevel(state.level.index, 'title'); }
-  else if (id === 'next') startLevel(Math.min(state.level.index + 1, LEVELS.length - 1));
+  else if (id === 'restart' || id === 'replay') restartCurrent();
+  else if (id === 'levels') {
+    state.titlePage = floorForNight(state.level.index + 1).index;
+    startLevel(state.level.index, 'title');
+  }
+  else if (id === 'next') {
+    if (state.runMode === 'endless') {
+      startEndless(state.endlessDepth + 1, state.endlessScore, state.endlessSeed);
+    } else if (state.runMode === 'trial' && state.trialStage < 3) {
+      startTrial(state.trialStage + 1, state.trialTotal, state.trialSeed);
+    } else if (state.runMode === 'daily') startLevel(0, 'title');
+    else startLevel(Math.min(state.level.index + 1, LEVELS.length - 1));
+  }
   else if (id === 'toggle-shake') state.settings.reduceShake = !state.settings.reduceShake;
   else if (id === 'toggle-flash') state.settings.reduceFlash = !state.settings.reduceFlash;
   else if (id === 'toggle-mute') {
@@ -870,17 +1147,23 @@ addEventListener('keydown', (event) => {
       state.heldMoves.push({ key, dx: MOVE_KEYS[key][0], dy: MOVE_KEYS[key][1] });
       tryMove(...MOVE_KEYS[key]);
     }
-  } else if (key === 'u') undo();
-  else if (key === 'r' && state.mode !== 'title') startLevel(state.level.index);
+  } else if (toolByKey(key) && state.mode === 'playing') useTool(toolByKey(key).id);
+  else if (key === 'u') undo();
+  else if (key === 'r' && state.mode !== 'title') restartCurrent();
   else if (key === 'm') handleAction('toggle-mute');
   else if (key === 'escape') {
     if (state.mode === 'playing') state.mode = 'paused';
     else if (state.mode === 'paused') state.mode = 'playing';
     else if (state.mode === 'complete') { startLevel(state.level.index, 'title'); }
+  } else if (state.mode === 'title' && (key === 'arrowleft' || key === 'arrowright')) {
+    state.titlePage = clamp(state.titlePage + (key === 'arrowright' ? 1 : -1), 0, 11);
+    audio.uiClick();
   } else if ((key === 'enter' || key === ' ') && state.mode === 'title') {
     handleAction('play');
   } else if (key === 'enter' && state.mode === 'complete') {
-    handleAction(state.level.index >= LEVELS.length - 1 ? 'levels' : 'next');
+    const last = (state.runMode === 'nights' && state.level.index >= LEVELS.length - 1) ||
+      (state.runMode === 'trial' && state.trialStage >= 3) || state.runMode === 'daily';
+    handleAction(last ? 'levels' : 'next');
   }
 });
 addEventListener('keyup', (event) => {
@@ -901,7 +1184,14 @@ addEventListener('blur', () => {
 function applyPhotoMode() {
   if (!state.photo) return;
   const levelIndex = clamp(Number(params.get('level') || 0), 0, LEVELS.length - 1);
-  startLevel(levelIndex, 'playing');
+  const photoMode = params.get('mode');
+  if (photoMode === 'daily') startDaily(params.get('date') || todayStr());
+  else if (photoMode === 'endless') {
+    startEndless(Number(params.get('depth') || 3), Number(params.get('score') || 0), 'photo');
+  } else if (photoMode === 'trial') {
+    startTrial(Number(params.get('stage') || 2), Number(params.get('total') || 0), 'photo');
+  } else startLevel(levelIndex, 'playing');
+  state.transitionAge = 9;
   const px = params.has('px') ? Number(params.get('px')) : state.keeper.x;
   const py = params.has('py') ? Number(params.get('py')) : state.keeper.y;
   state.keeper.x = state.keeper.rx = px;
@@ -914,6 +1204,16 @@ function applyPhotoMode() {
   }
   state.steps = Number(params.get('steps') || 0);
   state.time = Number(params.get('time') || 0);
+  state.wardenTime = state.time;
+  for (const id of Object.keys(state.toolFx)) {
+    if (params.has(id)) state.toolFx[id] = Number(params.get(id));
+  }
+  if (params.has('anchor')) {
+    const ax = params.has('anchorx') ? Number(params.get('anchorx')) : px;
+    const ay = params.has('anchory') ? Number(params.get('anchory')) : py;
+    state.anchor = { x: ax, y: ay };
+    state.checkpoint = { x: ax, y: ay };
+  }
   const oilWanted = clamp(Number(params.get('oil') || 0), 0, state.level.oils.length);
   state.level.oils.slice(0, oilWanted).forEach((flask) => {
     state.oilsTaken.add(flask.y * state.level.w + flask.x);
@@ -967,6 +1267,7 @@ function applyPhotoMode() {
   }
   if (params.has('title')) {
     state.mode = 'title';
+    state.titlePage = clamp(Number(params.get('page') || 0), 0, 11);
     state.progress.unlocked = LEVELS.length - 1;
     state.progress.lamps = LEVELS.map((_, i) => (i % 3) + 1);
   }
@@ -997,6 +1298,19 @@ function applyPhotoMode() {
 window.render_game_to_text = () => JSON.stringify({
   title: 'Lanternfall Harbor',
   mode: state.mode,
+  runMode: state.runMode,
+  nights: LEVELS.length,
+  titlePage: state.titlePage,
+  portals: state.level.portals || {},
+  decision: state.decision
+    ? { steps: state.decision.steps, portalSaves: state.decision.portalSaves,
+        options: state.decision.options } : null,
+  tools: { ...state.tools },
+  toolFx: { ...state.toolFx },
+  endless: state.runMode === 'endless'
+    ? { depth: state.endlessDepth, score: state.endlessScore } : null,
+  trial: state.runMode === 'trial'
+    ? { stage: state.trialStage, total: Math.round((state.trialTotal + (state.trialCounted ? 0 : state.time)) * 10) / 10 } : null,
   level: state.level.index + 1,
   levelName: state.level.name,
   keeper: { x: state.keeper.x, y: state.keeper.y },
@@ -1009,7 +1323,7 @@ window.render_game_to_text = () => JSON.stringify({
   chartedPercent: Math.round((state.explored.size / (state.level.w * state.level.h)) * 100),
   lamps: state.mode === 'complete' ? state.earnedLamps : state.lampPreview,
   guardians: state.guardians.map((patrol) => {
-    const g = guardianAt(patrol, state.time);
+    const g = guardianAt(patrol, state.wardenTime);
     return { x: Math.round(g.x * 10) / 10, y: Math.round(g.y * 10) / 10 };
   }),
   caught: state.caught,
@@ -1023,7 +1337,11 @@ window.advanceTime = (ms) => {
 };
 
 // Exposed for headless logic tests (not used by the game itself).
-window.__lanternfall = { state, startLevel, tryMove, undo, cellWalkable, step, guardianAt, project: (x, y, z) => project(view, x, y, z) };
+window.__lanternfall = {
+  state, startLevel, startDaily, startEndless, startTrial, useTool,
+  tryMove, undo, cellWalkable, step, guardianAt, LEVELS, TOOLS, activate: handleAction,
+  project: (x, y, z) => project(view, x, y, z),
+};
 
 startLevel(0, 'title');
 applyPhotoMode();

@@ -1,6 +1,7 @@
 // The harbour wardens: visible pressure you can plan around.
 //
-// On seven of the eighteen nights a red-coated warden patrols a short,
+// On fifty-four of the one hundred and twenty-four nights a red-coated
+// warden patrols a short,
 // fixed stretch of the main road, back and forth at a steady walking
 // pace. He never leaves his beat, never speeds up and never blocks a
 // cell for good — the road is always passable if you time the gap —
@@ -27,8 +28,25 @@ export const GUARDIAN_PATROLS = {
 
 export const GUARDIAN_NIGHTS = Object.keys(GUARDIAN_PATROLS).length;
 
-export function guardiansForLevel(index) {
+export function guardiansForLevel(index, level = null) {
+  // Hand nights carry their beats here; generated nights (19-36 and the
+  // Daily / Endless / Trial harbours) carry theirs on the level def.
+  if (level && Array.isArray(level.wardens) && level.wardens.length) {
+    return level.wardens;
+  }
   return GUARDIAN_PATROLS[index] || [];
+}
+
+// Where the warden will be `ahead` seconds from now, plus the sampled
+// route between: the preview the renderer draws as a dotted red line
+// with a ghost ring, so the next step is readable before it happens.
+export function guardianPreview(patrol, t, ahead = 2.2) {
+  const points = [];
+  const steps = 9;
+  for (let i = 0; i <= steps; i++) {
+    points.push(guardianAt(patrol, t + (ahead * i) / steps));
+  }
+  return { points, next: points[points.length - 1] };
 }
 
 // Where a warden stands at run time t: {x, y} in cell coordinates

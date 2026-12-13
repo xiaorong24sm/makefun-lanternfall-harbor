@@ -10,7 +10,7 @@
 
 import { cellAt } from './levels.js';
 import { clamp, lerp, makeRng } from './prng.js';
-import { guardianAt } from './guardian.js';
+import { guardianAt, guardianPreview } from './guardian.js';
 
 export const PAL = {
   ink: '#0B1D2E',
@@ -34,6 +34,20 @@ export const PAL = {
   woodLit: '#8A6B4A',
   paper: '#EFE6CF',
 };
+
+// Six night palettes cycled across the 124 nights: sky, water and the
+// fog tint shift together so consecutive nights never look alike, while
+// lamp gold and exit vermilion stay constant — colour language first.
+export const NIGHT_PALETTES = [
+  { sky: ['#081826', '#0B2233', '#102E42', '#0A1F30'], water: '#123146', waterHi: '#1B4258', fog: '127,167,166' },
+  { sky: ['#06201E', '#0A2E2A', '#12403A', '#082622'], water: '#0F3833', waterHi: '#1B544A', fog: '140,190,175' },
+  { sky: ['#1A1226', '#2A1A30', '#3A2438', '#160F22'], water: '#241A38', waterHi: '#382A52', fog: '190,160,175' },
+  { sky: ['#120E2E', '#1D1742', '#2A2154', '#100C26'], water: '#1C1844', waterHi: '#2E2866', fog: '165,160,205' },
+  { sky: ['#07242A', '#0C3438', '#14464A', '#082A2E'], water: '#103E42', waterHi: '#1D5E60', fog: '145,200,195' },
+  { sky: ['#22344E', '#4E5468', '#96705E', '#27455C'], water: '#27455C', waterHi: '#3E647C', fog: '215,185,170' },
+];
+export const paletteFor = (level) =>
+  NIGHT_PALETTES[(level.palette || 0) % NIGHT_PALETTES.length];
 
 // Fit the 20x13 board into the canvas so the harbour itself fills the
 // frame edge to edge: the maze spans ~97% of the width at 1280x720 and
@@ -157,19 +171,12 @@ export function makeDecor(level) {
 function drawSkyAndSea(ctx, state, view, t) {
   const { w, h } = view;
   const dawn = state.level.dawn;
+  const pal = paletteFor(state.level);
   const grad = ctx.createLinearGradient(0, 0, 0, h);
-  if (dawn) {
-    grad.addColorStop(0, '#22344E');
-    grad.addColorStop(0.42, '#4E5468');
-    grad.addColorStop(0.58, '#96705E');
-    grad.addColorStop(0.72, '#27455C');
-    grad.addColorStop(1, '#0E2739');
-  } else {
-    grad.addColorStop(0, '#081826');
-    grad.addColorStop(0.45, '#0B2233');
-    grad.addColorStop(0.62, '#102E42');
-    grad.addColorStop(1, '#0A1F30');
-  }
+  grad.addColorStop(0, pal.sky[0]);
+  grad.addColorStop(0.45, pal.sky[1]);
+  grad.addColorStop(0.62, pal.sky[2]);
+  grad.addColorStop(1, pal.sky[3]);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, w, h);
 
@@ -221,6 +228,33 @@ function drawSkyAndSea(ctx, state, view, t) {
   ctx.lineTo(w, h * 0.52); ctx.lineTo(0, h * 0.52);
   ctx.closePath(); ctx.fill();
 
+  // Moon (or dawn) reflection: a broken column of glints on the water
+  // under the light source, widening and dimming toward the viewer.
+  {
+    const rx = dawn ? w * 0.82 : w * 0.905;
+    const top = h * 0.40;
+    for (let i = 0; i < 26; i++) {
+      const f = i / 26;
+      const y = top + f * h * 0.52;
+      const spread = (14 + f * 66) * view.scale;
+      const wob = Math.sin(t * 1.7 + i * 2.39) * spread * 0.55;
+      const len = (10 + f * 34) * view.scale *
+        (0.55 + 0.45 * Math.sin(t * 2.3 + i * 1.71));
+      const alpha = (dawn ? 0.34 : 0.26) * (1 - f * 0.72) *
+        (0.6 + 0.4 * Math.sin(t * 3.1 + i * 2.87));
+      if (alpha <= 0.02) continue;
+      ctx.strokeStyle = dawn
+        ? `rgba(246,205,140,${alpha.toFixed(3)})`
+        : `rgba(233,234,216,${alpha.toFixed(3)})`;
+      ctx.lineWidth = (1.3 + f * 1.6) * view.scale;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(rx + wob - len / 2, y);
+      ctx.lineTo(rx + wob + len / 2, y);
+      ctx.stroke();
+    }
+  }
+
   // Layered wave strokes on the open water around the board.
   ctx.lineCap = 'round';
   for (const wave of state.decor.waves) {
@@ -253,24 +287,70 @@ function drawTile(ctx, state, view, x, y, t) {
   const s = view.scale;
 
   if (ch === '~') {
-    // Deep channel: dark water with a foam lip against solid neighbours.
-    diamond(ctx, view, x, y, 0);
-    ctx.fillStyle = mix(PAL.water, PAL.waterHi, glow * 0.8);
+    // Deep channel: palette water, a foam lip, and two drifting ripple
+    // strokes per tile (seeded phase) so the surface never sits still.
+    const pal = paletteFor(level);
+    const c = diamond(ctx, view, x, y, 0);
+    ctx.fillStyle = mix(pal.water, pal.waterHi, glow * 0.85);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(127,167,166,0.10)';
+    ctx.strokeStyle = `rgba(${pal.fog},0.10)`;
     ctx.lineWidth = 1;
     ctx.stroke();
+    const phase = (x * 12.9898 + y * 78.233) % 6.283;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 2; i++) {
+      const sway = Math.sin(t * 1.15 + phase + i * 2.4) * view.tw * 0.10;
+      const ry = c.y + (i - 0.5) * view.th * 0.42 + Math.cos(t * 0.9 + phase) * 1.4 * s;
+      const len = view.tw * (0.30 + 0.10 * Math.sin(phase + i));
+      ctx.strokeStyle = `rgba(${pal.fog},${0.13 + glow * 0.30})`;
+      ctx.lineWidth = 1.3 * s;
+      ctx.beginPath();
+      ctx.moveTo(c.x - len / 2 + sway, ry);
+      ctx.quadraticCurveTo(c.x + sway, ry - 2.2 * s, c.x + len / 2 + sway, ry);
+      ctx.stroke();
+    }
+    // Specular sparkles: seeded glints that twinkle even in darkness,
+    // so the channel surface reads as water, not flat paint.
+    for (let i = 0; i < 2; i++) {
+      const tw = Math.sin(t * 2.6 + phase * 3.1 + i * 2.2);
+      if (tw < 0.55) continue;
+      const gx = c.x + Math.sin(phase * 5 + i * 3.7) * view.tw * 0.28;
+      const gy = c.y + Math.cos(phase * 4 + i * 2.9) * view.th * 0.30;
+      const gl = (3 + (tw - 0.55) * 9) * s;
+      ctx.strokeStyle = `rgba(${pal.fog},${(0.16 + glow * 0.3) * tw})`;
+      ctx.lineWidth = 1.2 * s;
+      ctx.beginPath();
+      ctx.moveTo(gx - gl, gy); ctx.lineTo(gx + gl, gy);
+      ctx.moveTo(gx, gy - gl * 0.45); ctx.lineTo(gx, gy + gl * 0.45);
+      ctx.stroke();
+    }
+    if (glow > 0.04) {
+      // Beam reflection: a broken gold streak smeared toward the viewer.
+      ctx.fillStyle = `rgba(246,231,168,${glow * 0.16})`;
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y + view.th * 0.30, view.tw * 0.30, view.th * 0.34, 0, 0, 6.283);
+      ctx.fill();
+      ctx.strokeStyle = `rgba(255,244,196,${glow * 0.35})`;
+      ctx.lineWidth = 1.6 * s;
+      const flick = Math.sin(t * 6 + phase * 3) * view.tw * 0.06;
+      ctx.beginPath();
+      ctx.moveTo(c.x - view.tw * 0.16 + flick, c.y + view.th * 0.18);
+      ctx.lineTo(c.x + view.tw * 0.16 + flick, c.y + view.th * 0.18);
+      ctx.stroke();
+    }
     return;
   }
 
-  const isBridge = '.FGo'.includes(ch);
-  const isSolid = '#KXC*'.includes(ch);
+  const isBridge = '.FGoI'.includes(ch);
+  const isSolid = '#KXC*TU'.includes(ch);
 
   if (isBridge) {
     // The fog-water base is always faintly visible so the maze reads even
     // in darkness; light crystallises it into a planked bridge.
     diamond(ctx, view, x, y, 0);
-    ctx.fillStyle = mix('#16303F', '#2A4A56', glow);
+    ctx.fillStyle = ch === 'I'
+      ? mix('#2A4A5E', '#7FB8CC', 0.35 + glow * 0.55)
+      : mix('#16303F', '#2A4A56', glow);
     ctx.fill();
     ctx.strokeStyle = `rgba(150,190,188,${0.26 + glow * 0.3})`;
     ctx.lineWidth = 1;
@@ -279,17 +359,36 @@ function drawTile(ctx, state, view, x, y, t) {
       const lift = 3 + glow * 5;
       const c = diamond(ctx, view, x, y, lift, 6 * s);
       const warm = ch === 'G' ? '#F2C879' : PAL.lamp;
-      ctx.fillStyle = mix('#6E5A3E', '#E8CF96', 0.18 + glow * 0.72);
+      ctx.fillStyle = ch === 'I'
+        ? mix('#5E8CA3', '#D8F2FA', 0.25 + glow * 0.7)
+        : mix('#6E5A3E', '#E8CF96', 0.18 + glow * 0.72);
       ctx.globalAlpha = 0.30 + glow * 0.62;
       ctx.fill();
       ctx.globalAlpha = 1;
-      // Plank seams across the bridge deck.
-      ctx.strokeStyle = `rgba(92,70,50,${0.25 + glow * 0.45})`;
-      ctx.lineWidth = 1.1 * s;
-      for (const f of [-0.22, 0, 0.22]) {
-        const a = project(view, x + 0.5 + f, y + 0.14, lift);
-        const b = project(view, x + 0.5 + f, y + 0.86, lift);
-        ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+      if (ch === 'I') {
+        // Ice cracks: seeded branching fractures across the slick.
+        ctx.strokeStyle = `rgba(240,252,255,${0.45 + glow * 0.45})`;
+        ctx.lineWidth = 1.2 * s;
+        const seed = (x * 31 + y * 17) % 7;
+        for (let i = 0; i < 3; i++) {
+          const a = project(view, x + 0.18 + i * 0.28, y + 0.22 + ((seed + i) % 3) * 0.2, lift + 1);
+          const b = project(view, x + 0.42 + i * 0.24, y + 0.55 + ((seed + i * 2) % 3) * 0.16, lift + 1);
+          const c2 = project(view, x + 0.30 + i * 0.26, y + 0.82, lift + 1);
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.lineTo(c2.x, c2.y); ctx.stroke();
+        }
+        ctx.fillStyle = `rgba(255,255,255,${0.20 + glow * 0.3})`;
+        ctx.beginPath();
+        ctx.ellipse(c.x - view.tw * 0.12, c.y - view.th * 0.14, view.tw * 0.20, view.th * 0.16, -0.4, 0, 6.283);
+        ctx.fill();
+      } else {
+        // Plank seams across the bridge deck.
+        ctx.strokeStyle = `rgba(92,70,50,${0.25 + glow * 0.45})`;
+        ctx.lineWidth = 1.1 * s;
+        for (const f of [-0.22, 0, 0.22]) {
+          const a = project(view, x + 0.5 + f, y + 0.14, lift);
+          const b = project(view, x + 0.5 + f, y + 0.86, lift);
+          ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke();
+        }
       }
       // Crystallised rim: bright edge while lit, ember edge on residual.
       diamond(ctx, view, x, y, lift, 6 * s);
@@ -298,6 +397,20 @@ function drawTile(ctx, state, view, x, y, t) {
         : `rgba(232,185,92,${residualFrac * 0.8})`;
       ctx.lineWidth = 1.8 * s;
       ctx.stroke();
+      // Crystal facets: three seeded glints on a lit deck.
+      if (lit > 0.25) {
+        ctx.fillStyle = `rgba(255,250,220,${0.35 + lit * 0.45})`;
+        for (let i = 0; i < 3; i++) {
+          const fx = ((x * 7 + y * 13 + i * 29) % 10) / 10 - 0.5;
+          const fy = ((x * 11 + y * 5 + i * 17) % 10) / 10 - 0.5;
+          const fp = project(view, x + 0.5 + fx * 0.7, y + 0.5 + fy * 0.7, lift + 1);
+          const tw2 = (1.6 + Math.sin(t * 5 + i * 2.1 + x) * 0.7) * s;
+          ctx.beginPath();
+          ctx.moveTo(fp.x, fp.y - tw2); ctx.lineTo(fp.x + tw2 * 0.6, fp.y);
+          ctx.lineTo(fp.x, fp.y + tw2); ctx.lineTo(fp.x - tw2 * 0.6, fp.y);
+          ctx.closePath(); ctx.fill();
+        }
+      }
       // Reflection smear under a lit bridge.
       ctx.fillStyle = `rgba(246,231,168,${glow * 0.10})`;
       ctx.beginPath();
@@ -400,7 +513,7 @@ function drawFogBank(ctx, view, x, y, t, glow) {
 
 function drawTideGate(ctx, state, view, x, y, lit, t) {
   const s = view.scale;
-  const open = lit > 0.03;
+  const open = lit > 0.03 || (state.toolFx && state.toolFx.wedge > 0);
   const lift = open ? 26 : 7;
   for (const side of [-0.34, 0.34]) {
     const base = project(view, x + 0.5 + side, y + 0.5, 4);
@@ -846,17 +959,20 @@ function drawExitGate(ctx, state, view, x, y, t) {
   ctx.fillStyle = PAL.vermilionDark;
   ctx.fillRect(c.x - 30 * s, c.y - 53.5 * s, 60 * s, 2 * s);
   ctx.fillRect(c.x - 24 * s, c.y - 47 * s, 48 * s, 4.5 * s);
-  // Plaque.
+  // Plaque: EXIT plus the live shortest-road step count.
+  const exitSteps = state.decision && state.decision.steps >= 0
+    ? `EXIT ${state.decision.steps}` : 'EXIT';
+  const plaqueW = (exitSteps.length > 4 ? 76 : 54) * s;
   ctx.fillStyle = '#1C2E3E';
-  ctx.fillRect(c.x - 27 * s, c.y - 45 * s, 54 * s, 19 * s);
+  ctx.fillRect(c.x - plaqueW / 2, c.y - 45 * s, plaqueW, 19 * s);
   ctx.strokeStyle = PAL.lampDeep;
   ctx.lineWidth = 1.6 * s;
-  ctx.strokeRect(c.x - 27 * s, c.y - 45 * s, 54 * s, 19 * s);
+  ctx.strokeRect(c.x - plaqueW / 2, c.y - 45 * s, plaqueW, 19 * s);
   ctx.fillStyle = PAL.lamp;
   ctx.font = `700 ${15.5 * s}px Georgia, serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText('EXIT', c.x, c.y - 35.2 * s);
+  ctx.fillText(exitSteps, c.x, c.y - 35.2 * s);
   // Vermilion banner snapping in the harbour wind.
   const wave = Math.sin(t * 3.1) * 3 * s;
   poly(ctx, [
@@ -864,6 +980,22 @@ function drawExitGate(ctx, state, view, x, y, t) {
     { x: c.x + 42 * s, y: c.y - 43 * s + wave },
     { x: c.x + 24 * s, y: c.y - 38 * s },
   ], PAL.vermilion);
+}
+
+function entityTag(ctx, x, y, text, colour, s, state) {
+  if (state && state.mode === 'title') return;
+  ctx.save();
+  ctx.font = `700 ${10.5 * s}px Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const w = ctx.measureText(text).width + 12 * s;
+  ctx.fillStyle = 'rgba(8,20,32,0.82)';
+  ctx.beginPath(); ctx.roundRect(x - w / 2, y - 8 * s, w, 16 * s, 5 * s); ctx.fill();
+  ctx.strokeStyle = colour;
+  ctx.lineWidth = 1.2 * s; ctx.stroke();
+  ctx.fillStyle = colour;
+  ctx.fillText(text, x, y + 0.5 * s);
+  ctx.restore();
 }
 
 function drawCheckpoint(ctx, state, view, x, y, t) {
@@ -883,9 +1015,54 @@ function drawCheckpoint(ctx, state, view, x, y, t) {
   ctx.fillRect(c.x + 8 * s, lampY - 7 * s, 10 * s, 13 * s);
   ctx.fillStyle = PAL.lamp;
   ctx.fillRect(c.x + 10 * s, lampY - 4.5 * s, 6 * s, 8 * s);
+  entityTag(ctx, c.x + 6 * s, c.y - 46 * s, 'LAMP', PAL.lamp, s, state);
 }
 
-function drawOilFlask(ctx, view, x, y, t, glow) {
+// Twin violet portal ring: rune stones, a swirling disc and a light
+// pillar. Both twins share the colour so the pair reads at a glance.
+function drawPortal(ctx, state, view, x, y, t) {
+  const s = view.scale;
+  const c = project(view, x + 0.5, y + 0.5, 11);
+  const pulse = 0.5 + 0.5 * Math.sin(t * 3.2 + x);
+  const glow = ctx.createRadialGradient(c.x, c.y - 12 * s, 2, c.x, c.y - 12 * s, 42 * s);
+  glow.addColorStop(0, `rgba(178,140,255,${0.34 + pulse * 0.18})`);
+  glow.addColorStop(1, 'rgba(178,140,255,0)');
+  ctx.fillStyle = glow;
+  ctx.fillRect(c.x - 42 * s, c.y - 54 * s, 84 * s, 84 * s);
+  // Light pillar.
+  const pillar = ctx.createLinearGradient(c.x, c.y - 52 * s, c.x, c.y);
+  pillar.addColorStop(0, 'rgba(201,168,255,0)');
+  pillar.addColorStop(1, `rgba(201,168,255,${0.30 + pulse * 0.16})`);
+  ctx.fillStyle = pillar;
+  ctx.fillRect(c.x - 7 * s, c.y - 52 * s, 14 * s, 52 * s);
+  // Ground ring with rune ticks.
+  ctx.strokeStyle = `rgba(201,168,255,${0.75 + pulse * 0.25})`;
+  ctx.lineWidth = 2.8 * s;
+  ctx.beginPath();
+  ctx.ellipse(c.x, c.y + 2 * s, 16 * s, 6.8 * s, 0, 0, 6.283);
+  ctx.stroke();
+  ctx.fillStyle = '#DCC8FF';
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * 6.283 + t * 0.7;
+    ctx.beginPath();
+    ctx.arc(c.x + Math.cos(a) * 16 * s, c.y + 2 * s + Math.sin(a) * 6.8 * s, 1.7 * s, 0, 6.283);
+    ctx.fill();
+  }
+  // Swirling disc above the pad.
+  for (let i = 0; i < 3; i++) {
+    ctx.strokeStyle = `rgba(220,200,255,${0.75 - i * 0.2})`;
+    ctx.lineWidth = (2.4 - i * 0.5) * s;
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y - 16 * s, (11 - i * 3) * s, (5 - i * 1.2) * s, 0,
+      t * (1.6 + i * 0.5) + i * 2.1, t * (1.6 + i * 0.5) + i * 2.1 + 4.2);
+    ctx.stroke();
+  }
+  ctx.fillStyle = '#F2E8FF';
+  ctx.beginPath(); ctx.arc(c.x, c.y - 16 * s, 2.4 * s, 0, 6.283); ctx.fill();
+  entityTag(ctx, c.x, c.y - 58 * s, 'PORTAL', '#C9A8FF', s, state);
+}
+
+function drawOilFlask(ctx, state, view, x, y, t, glow) {
   const s = view.scale;
   const bob = Math.sin(t * 2.3 + x * 2 + y) * 2 * s;
   const c = project(view, x + 0.5, y + 0.5, 12);
@@ -907,6 +1084,7 @@ function drawOilFlask(ctx, view, x, y, t, glow) {
   ctx.beginPath();
   ctx.ellipse(c.x - 2.2 * s, c.y, 1.8 * s, 4.4 * s, 0.3, 0, 6.283);
   ctx.fill();
+  entityTag(ctx, c.x, c.y - 24 * s, 'OIL', PAL.lamp, s, state);
 }
 
 function drawKeeper(ctx, state, view, t) {
@@ -1028,6 +1206,47 @@ function drawKeeper(ctx, state, view, t) {
   ctx.strokeStyle = 'rgba(6,18,30,0.85)';
   ctx.lineWidth = 2.2 * s;
   ctx.stroke();
+  // Cloak folds: three seam curves from shoulder to hem, catching the
+  // lantern light on the facing side.
+  ctx.lineWidth = 1.3 * s;
+  for (const f of [-0.55, 0, 0.55]) {
+    ctx.strokeStyle = f * face > 0 ? 'rgba(140,175,190,0.35)' : 'rgba(8,22,36,0.45)';
+    ctx.beginPath();
+    ctx.moveTo(bodyX + f * 5 * s, bodyY - 25 * s);
+    ctx.quadraticCurveTo(bodyX + f * 9.5 * s, bodyY - 15 * s,
+      bodyX + f * 10.5 * s, bodyY - 5.5 * s);
+    ctx.stroke();
+  }
+  // Belt with a brass buckle, and a hem trim line.
+  ctx.strokeStyle = 'rgba(46,32,21,0.9)';
+  ctx.lineWidth = 2.6 * s;
+  ctx.beginPath();
+  ctx.moveTo(bodyX - 9.6 * s, bodyY - 13 * s);
+  ctx.quadraticCurveTo(bodyX, bodyY - 11.4 * s, bodyX + 9.6 * s, bodyY - 13 * s);
+  ctx.stroke();
+  ctx.fillStyle = PAL.lampDeep;
+  ctx.fillRect(bodyX + 1.5 * s * face - 1.8 * s, bodyY - 14.2 * s, 3.6 * s, 3 * s);
+  ctx.strokeStyle = 'rgba(232,185,92,0.5)';
+  ctx.lineWidth = 1.2 * s;
+  ctx.beginPath();
+  ctx.moveTo(bodyX - 10.8 * s, bodyY - 6.4 * s);
+  ctx.quadraticCurveTo(bodyX, bodyY - 3.6 * s, bodyX + 10.8 * s, bodyY - 6.4 * s);
+  ctx.stroke();
+  // Scarf stripes and fringe at the trailing tip.
+  ctx.strokeStyle = 'rgba(255,214,190,0.65)';
+  ctx.lineWidth = 1.4 * s;
+  for (const f of [0.45, 0.68]) {
+    const sx = bodyX - scarfLen * f * face;
+    const sy = bodyY - 19 * s + scarfWave * f;
+    ctx.beginPath(); ctx.moveTo(sx, sy - 2.4 * s); ctx.lineTo(sx, sy + 2.8 * s); ctx.stroke();
+  }
+  ctx.strokeStyle = PAL.vermilion;
+  for (let i = 0; i < 3; i++) {
+    const tx = bodyX - scarfLen * face;
+    const ty = bodyY - 19 * s + scarfWave - speedF * 2 * s + i * 2.2 * s;
+    ctx.beginPath(); ctx.moveTo(tx, ty);
+    ctx.lineTo(tx - 3.4 * s * face, ty + 1.6 * s); ctx.stroke();
+  }
   // Hood and face in lantern light.
   const headY = bodyY - 32 * s;
   ctx.fillStyle = '#1E3648';
@@ -1036,6 +1255,40 @@ function drawKeeper(ctx, state, view, t) {
   ctx.beginPath(); ctx.arc(bodyX + 1.9 * s * face, headY + 1.4 * s, 5.6 * s, 0, 6.283); ctx.fill();
   ctx.fillStyle = '#22364A';
   ctx.beginPath(); ctx.arc(bodyX + 3.4 * s * face, headY + 0.6 * s, 1.05 * s, 0, 6.283); ctx.fill();
+  // Hood rim, brow, nose, cheek warmth and a short keeper's beard.
+  ctx.strokeStyle = 'rgba(150,185,195,0.55)';
+  ctx.lineWidth = 1.6 * s;
+  ctx.beginPath(); ctx.arc(bodyX + 0.8 * s * face, headY, 8.2 * s, -1.9, 1.5); ctx.stroke();
+  ctx.strokeStyle = 'rgba(60,42,30,0.8)';
+  ctx.lineWidth = 1.3 * s;
+  ctx.beginPath();
+  ctx.moveTo(bodyX + 1.8 * s * face, headY - 1.6 * s);
+  ctx.lineTo(bodyX + 4.6 * s * face, headY - 1.9 * s);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(160,105,70,0.8)';
+  ctx.beginPath();
+  ctx.moveTo(bodyX + 5.2 * s * face, headY + 1.2 * s);
+  ctx.lineTo(bodyX + 6.1 * s * face, headY + 2.8 * s);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(226,140,110,0.35)';
+  ctx.beginPath(); ctx.arc(bodyX + 2.6 * s * face, headY + 3.4 * s, 1.9 * s, 0, 6.283); ctx.fill();
+  ctx.fillStyle = 'rgba(90,72,58,0.85)';
+  ctx.beginPath();
+  ctx.ellipse(bodyX + 3.2 * s * face, headY + 5.6 * s, 3.4 * s, 2.2 * s, 0.3 * face, 0, Math.PI);
+  ctx.fill();
+  // Free arm swinging opposite the lantern arm, mitten at the end.
+  const freeSwing = Math.sin(gait) * 3.4 * s * stride;
+  const freeHandX = bodyX - 8.6 * s * face + vx * freeSwing;
+  const freeHandY = bodyY - 12 * s + vy * freeSwing;
+  ctx.strokeStyle = '#1E3648';
+  ctx.lineWidth = 3.6 * s;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(bodyX - 5.5 * s * face, bodyY - 20 * s);
+  ctx.quadraticCurveTo(bodyX - 9.5 * s * face, bodyY - 16 * s, freeHandX, freeHandY);
+  ctx.stroke();
+  ctx.fillStyle = '#8A5A44';
+  ctx.beginPath(); ctx.arc(freeHandX, freeHandY, 2.3 * s, 0, 6.283); ctx.fill();
   // The lantern arm swings against the stride, like a walker's arm;
   // the lantern itself hangs from the fist on its own pendulum.
   const armSwing = -Math.sin(gait) * 3.2 * s * stride;
@@ -1064,6 +1317,18 @@ function drawKeeper(ctx, state, view, t) {
   ctx.fillRect(-4.4 * s, 0, 8.8 * s, 11 * s);
   ctx.fillStyle = PAL.lamp;
   ctx.fillRect(-2.8 * s, 2 * s, 5.6 * s, 7 * s);
+  // Cage bars, cap ring and a flickering flame teardrop.
+  ctx.strokeStyle = 'rgba(20,34,48,0.9)';
+  ctx.lineWidth = 1.1 * s;
+  for (const bx of [-2.8, 0, 2.8]) {
+    ctx.beginPath(); ctx.moveTo(bx * s, 1.4 * s); ctx.lineTo(bx * s, 9.6 * s); ctx.stroke();
+  }
+  ctx.beginPath(); ctx.arc(0, -1.6 * s, 2.2 * s, Math.PI, 0); ctx.stroke();
+  const flick = 1 + Math.sin(t * 11 + swing * 4) * 0.14;
+  ctx.fillStyle = '#FFF6DC';
+  ctx.beginPath();
+  ctx.ellipse(0, 5.6 * s, 1.5 * s, 2.7 * s * flick, swing * 0.4, 0, 6.283);
+  ctx.fill();
   ctx.restore();
   ctx.restore();
   drawLeg(farFirst[0]);
@@ -1094,6 +1359,57 @@ function drawKeeper(ctx, state, view, t) {
   ctx.textBaseline = 'alphabetic';
 }
 
+
+// The shortest road ahead: cyan dashed preview from keeper to gate,
+// chevrons showing direction, portal jumps drawn as arcs. This is the
+// decision the player is making, drawn on the harbour itself.
+function drawDecisionPath(ctx, state, view, t) {
+  if (state.mode === 'title' || state.mode === 'complete') return;
+  const d = state.decision;
+  if (!d || !d.path || d.path.length < 2) return;
+  const s = view.scale;
+  const pts = d.path.map(([x, y]) => project(view, x + 0.5, y + 0.5, 10));
+  ctx.save();
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.setLineDash([9 * s, 7 * s]);
+  ctx.lineDashOffset = -(t * 26 % 16) * s;
+  ctx.strokeStyle = 'rgba(120,220,245,0.9)';
+  ctx.lineWidth = 3.6 * s;
+  ctx.shadowColor = 'rgba(90,200,240,0.8)';
+  ctx.shadowBlur = 7 * s;
+  ctx.beginPath();
+  ctx.moveTo(pts[0].x, pts[0].y);
+  for (let i = 1; i < pts.length; i++) {
+    const jump = Math.abs(d.path[i][0] - d.path[i - 1][0]) +
+      Math.abs(d.path[i][1] - d.path[i - 1][1]) > 1;
+    if (jump) {
+      const mx = (pts[i - 1].x + pts[i].x) / 2;
+      const my = Math.min(pts[i - 1].y, pts[i].y) - 46 * s;
+      ctx.quadraticCurveTo(mx, my, pts[i].x, pts[i].y);
+    } else {
+      ctx.lineTo(pts[i].x, pts[i].y);
+    }
+  }
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.shadowBlur = 0;
+  // Chevrons every few cells.
+  ctx.strokeStyle = 'rgba(210,245,255,0.95)';
+  ctx.lineWidth = 2.6 * s;
+  for (let i = 2; i < pts.length; i += 3) {
+    const dx = pts[i].x - pts[i - 1].x;
+    const dy = pts[i].y - pts[i - 1].y;
+    const len = Math.hypot(dx, dy) || 1;
+    const ux = dx / len, uy = dy / len;
+    ctx.beginPath();
+    ctx.moveTo(pts[i].x - ux * 7 * s - uy * 5 * s, pts[i].y - uy * 7 * s + ux * 5 * s);
+    ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.lineTo(pts[i].x - ux * 7 * s + uy * 5 * s, pts[i].y - uy * 7 * s - ux * 5 * s);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
 
 // The charted route: every cell the keeper has walked, drawn as a
 // thick gold road over the harbour so progress reads at thumbnail
@@ -1148,7 +1464,8 @@ function drawRoute(ctx, state, view) {
 // the gap you must time — is visible before he ever catches you.
 function drawGuardian(ctx, state, view, patrol, t) {
   const s = view.scale;
-  const g = guardianAt(patrol, state.time);
+  const wt = state.wardenTime != null ? state.wardenTime : state.time;
+  const g = guardianAt(patrol, wt);
   const a = project(view, patrol.from[0] + 0.5, patrol.from[1] + 0.5, 9);
   const b = project(view, patrol.to[0] + 0.5, patrol.to[1] + 0.5, 9);
   ctx.save();
@@ -1161,6 +1478,31 @@ function drawGuardian(ctx, state, view, patrol, t) {
     ctx.fillStyle = 'rgba(226,84,60,0.8)';
     ctx.beginPath(); ctx.arc(end.x, end.y, 3.6 * s, 0, 6.283); ctx.fill();
   }
+  ctx.restore();
+  // Next-step preview: dotted red route for the next 2.2 seconds and a
+  // ghost ring where he will stand — plan the gap before he moves.
+  const preview = guardianPreview(patrol, wt, 2.2);
+  ctx.save();
+  ctx.fillStyle = 'rgba(255,150,120,0.85)';
+  preview.points.forEach((pt, i) => {
+    if (i === 0) return;
+    const pp = project(view, pt.x + 0.5, pt.y + 0.5, 9);
+    ctx.globalAlpha = 0.25 + (i / preview.points.length) * 0.65;
+    ctx.beginPath(); ctx.arc(pp.x, pp.y, (1.6 + i * 0.22) * s, 0, 6.283); ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+  const ghost = project(view, preview.next.x + 0.5, preview.next.y + 0.5, 9);
+  ctx.strokeStyle = 'rgba(255,170,140,0.95)';
+  ctx.lineWidth = 2.2 * s;
+  ctx.setLineDash([4 * s, 3.4 * s]);
+  ctx.beginPath();
+  ctx.ellipse(ghost.x, ghost.y + 2 * s, 13 * s, 5.6 * s, 0, 0, 6.283);
+  ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle = 'rgba(255,190,160,0.95)';
+  ctx.font = `700 ${9.5 * s}px Georgia, serif`;
+  ctx.textAlign = 'center';
+  ctx.fillText('NEXT', ghost.x, ghost.y - 8 * s);
   ctx.restore();
   const lift = 8;
   const c = project(view, g.x + 0.5, g.y + 0.5, lift);
@@ -1176,8 +1518,8 @@ function drawGuardian(ctx, state, view, patrol, t) {
   ctx.lineTo(ahead.x - 26 * s, ahead.y + 12 * s);
   ctx.lineTo(ahead.x + 26 * s, ahead.y + 12 * s);
   ctx.closePath(); ctx.fill();
-  const stride = Math.sin(state.time * 7.2) * 3.4 * s;
-  const bob = Math.abs(Math.sin(state.time * 7.2)) * 1.6 * s;
+  const stride = Math.sin(wt * 7.2) * 3.4 * s;
+  const bob = Math.abs(Math.sin(wt * 7.2)) * 1.6 * s;
   // Danger ring on his cell.
   ctx.strokeStyle = `rgba(226,84,60,${0.55 + 0.3 * Math.sin(t * 5)})`;
   ctx.lineWidth = 2.4 * s;
@@ -1192,7 +1534,7 @@ function drawGuardian(ctx, state, view, patrol, t) {
   ctx.fillStyle = '#241812';
   for (const side of [-1, 1]) {
     ctx.beginPath();
-    ctx.ellipse(c.x + side * stride * g.face, c.y - Math.max(0, side * Math.cos(state.time * 7.2)) * 2 * s,
+    ctx.ellipse(c.x + side * stride * g.face, c.y - Math.max(0, side * Math.cos(wt * 7.2)) * 2 * s,
       5 * s, 2.4 * s, 0, 0, 6.283);
     ctx.fill();
   }
@@ -1209,18 +1551,58 @@ function drawGuardian(ctx, state, view, patrol, t) {
   ctx.strokeStyle = 'rgba(40,8,4,0.9)';
   ctx.lineWidth = 2.2 * s;
   ctx.stroke();
-  // Brass buttons and belt.
+  // Coat folds and a darker skirt hem.
+  ctx.lineWidth = 1.3 * s;
+  for (const f of [-0.55, 0.55]) {
+    ctx.strokeStyle = f * g.face > 0 ? 'rgba(255,180,150,0.30)' : 'rgba(60,14,8,0.45)';
+    ctx.beginPath();
+    ctx.moveTo(c.x + f * 5 * s, bodyY - 27 * s);
+    ctx.quadraticCurveTo(c.x + f * 10 * s, bodyY - 16 * s, c.x + f * 11 * s, bodyY - 5 * s);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255,205,170,0.4)';
+  ctx.beginPath();
+  ctx.moveTo(c.x - 11.6 * s, bodyY - 6.2 * s);
+  ctx.quadraticCurveTo(c.x, bodyY - 3.4 * s, c.x + 11.6 * s, bodyY - 6.2 * s);
+  ctx.stroke();
+  // Brass buttons, belt and buckle; white collar at the throat.
   ctx.fillStyle = PAL.lampDeep;
   for (let i = 0; i < 3; i++) {
-    ctx.beginPath(); ctx.arc(c.x, bodyY - (20 - i * 5) * s, 1.5 * s, 0, 6.283); ctx.fill();
+    ctx.beginPath(); ctx.arc(c.x + 1.2 * s * g.face, bodyY - (22 - i * 5) * s, 1.5 * s, 0, 6.283); ctx.fill();
   }
-  ctx.fillRect(c.x - 8.6 * s, bodyY - 11 * s, 17.2 * s, 2.6 * s);
+  ctx.fillStyle = '#3A2418';
+  ctx.fillRect(c.x - 9.4 * s, bodyY - 11.6 * s, 18.8 * s, 3 * s);
+  ctx.fillStyle = PAL.lampDeep;
+  ctx.fillRect(c.x - 2 * s, bodyY - 11.9 * s, 4 * s, 3.6 * s);
+  ctx.fillStyle = '#EFE6CF';
+  poly(ctx, [
+    { x: c.x - 4.6 * s, y: bodyY - 29.5 * s },
+    { x: c.x + 4.6 * s, y: bodyY - 29.5 * s },
+    { x: c.x, y: bodyY - 24.5 * s },
+  ], '#EFE6CF');
   // Head, tall hat with a vermilion band.
   const headY = bodyY - 34 * s;
   ctx.fillStyle = '#E8C39A';
   ctx.beginPath(); ctx.arc(c.x + 1.4 * s * g.face, headY, 5 * s, 0, 6.283); ctx.fill();
   ctx.fillStyle = '#22364A';
   ctx.beginPath(); ctx.arc(c.x + 3.2 * s * g.face, headY - 0.4 * s, 1.05 * s, 0, 6.283); ctx.fill();
+  // Brow, nose and the warden's moustache.
+  ctx.strokeStyle = 'rgba(50,34,24,0.85)';
+  ctx.lineWidth = 1.4 * s;
+  ctx.beginPath();
+  ctx.moveTo(c.x + 1.4 * s * g.face, headY - 2.2 * s);
+  ctx.lineTo(c.x + 4.8 * s * g.face, headY - 1.7 * s);
+  ctx.stroke();
+  ctx.strokeStyle = 'rgba(160,105,70,0.85)';
+  ctx.lineWidth = 1.2 * s;
+  ctx.beginPath();
+  ctx.moveTo(c.x + 5.4 * s * g.face, headY + 0.6 * s);
+  ctx.lineTo(c.x + 6.3 * s * g.face, headY + 2.2 * s);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(70,52,40,0.92)';
+  ctx.beginPath();
+  ctx.ellipse(c.x + 3.8 * s * g.face, headY + 3.6 * s, 3.2 * s, 1.5 * s, 0.25 * g.face, 0, 6.283);
+  ctx.fill();
   ctx.fillStyle = '#1C2E3E';
   ctx.fillRect(c.x - 6.4 * s, headY - 15 * s, 12.8 * s, 11 * s);
   ctx.fillRect(c.x - 8.6 * s, headY - 5.4 * s, 17.2 * s, 2.4 * s);
@@ -1228,7 +1610,7 @@ function drawGuardian(ctx, state, view, patrol, t) {
   ctx.fillRect(c.x - 6.4 * s, headY - 8.4 * s, 12.8 * s, 3 * s);
   // Cudgel arm swinging against the stride.
   const handX = c.x + 8.6 * s * g.face;
-  const handY = bodyY - 16 * s + Math.sin(state.time * 7.2) * 2.4 * s;
+  const handY = bodyY - 16 * s + Math.sin(wt * 7.2) * 2.4 * s;
   ctx.strokeStyle = '#5C4632';
   ctx.lineWidth = 3 * s;
   ctx.lineCap = 'round';
@@ -1237,6 +1619,44 @@ function drawGuardian(ctx, state, view, patrol, t) {
   ctx.lineTo(handX, handY);
   ctx.lineTo(handX + 5 * s * g.face, handY - 8 * s);
   ctx.stroke();
+  ctx.fillStyle = '#8A6B4A';
+  ctx.beginPath(); ctx.arc(handX + 5.6 * s * g.face, handY - 9 * s, 2.8 * s, 0, 6.283); ctx.fill();
+  // His own red lantern, swinging against the stride in the free hand.
+  const lhX = c.x - 10.5 * s * g.face - Math.sin(wt * 7.2) * 2.2 * s;
+  const lhY = bodyY - 13 * s + Math.cos(wt * 7.2) * 1.4 * s;
+  ctx.strokeStyle = '#7A2E20';
+  ctx.lineWidth = 3.2 * s;
+  ctx.beginPath();
+  ctx.moveTo(c.x - 5.5 * s * g.face, bodyY - 21 * s);
+  ctx.quadraticCurveTo(c.x - 10 * s * g.face, bodyY - 17 * s, lhX, lhY - 5 * s);
+  ctx.stroke();
+  const lg2 = ctx.createRadialGradient(lhX, lhY, 1, lhX, lhY, 20 * s);
+  lg2.addColorStop(0, 'rgba(255,140,100,0.55)');
+  lg2.addColorStop(1, 'rgba(255,140,100,0)');
+  ctx.fillStyle = lg2;
+  ctx.fillRect(lhX - 20 * s, lhY - 20 * s, 40 * s, 40 * s);
+  ctx.fillStyle = '#2A1A14';
+  ctx.fillRect(lhX - 3.6 * s, lhY - 5 * s, 7.2 * s, 9.4 * s);
+  ctx.fillStyle = '#FF9A6B';
+  ctx.fillRect(lhX - 2.2 * s, lhY - 3.4 * s, 4.4 * s, 6.2 * s);
+  if (state.toolFx && state.toolFx.decoy > 0) {
+    // Gull Decoy: he stops and stares up at the circling gull.
+    const gx2 = c.x + Math.sin(t * 2.6) * 16 * s;
+    const gy2 = headY - 30 * s + Math.cos(t * 3.4) * 3 * s;
+    ctx.strokeStyle = '#EFE6CF';
+    ctx.lineWidth = 2 * s;
+    ctx.lineCap = 'round';
+    const flap = Math.sin(t * 14) * 3.4 * s;
+    ctx.beginPath();
+    ctx.moveTo(gx2 - 8 * s, gy2 - flap);
+    ctx.quadraticCurveTo(gx2 - 2 * s, gy2 + 2 * s, gx2, gy2);
+    ctx.quadraticCurveTo(gx2 + 2 * s, gy2 + 2 * s, gx2 + 8 * s, gy2 - flap);
+    ctx.stroke();
+    ctx.fillStyle = '#FFF3C4';
+    ctx.font = `700 ${13 * s}px Georgia, serif`;
+    ctx.textAlign = 'center';
+    ctx.fillText('?', c.x + 9 * s, headY - 12 * s);
+  }
   // WARDEN label, same language as the keeper's YOU tag.
   ctx.font = `700 ${11 * s}px Georgia, serif`;
   const label = 'WARDEN';
@@ -1310,6 +1730,21 @@ function drawBeam(ctx, state, view, t) {
       { x: end.x - nx * w1, y: end.y - ny * w1 },
       { x: start.x - nx * w0, y: start.y - ny * w0 },
     ], grad);
+    // Volumetric bands: slow god-ray stripes drifting along the cone,
+    // so the light has texture and depth, not just a flat wedge.
+    for (let band = 0; band < 5; band++) {
+      const bf = ((band / 5 + t * 0.018) % 1);
+      const bx = start.x + dx * bf;
+      const by = start.y + dy * bf;
+      const bw2 = (w0 + (w1 - w0) * bf) * 0.92;
+      const bandAlpha = Math.sin(bf * Math.PI) * 0.055 * vis;
+      ctx.strokeStyle = `rgba(255,240,200,${bandAlpha.toFixed(3)})`;
+      ctx.lineWidth = (7 + bf * 13) * s;
+      ctx.beginPath();
+      ctx.moveTo(bx - nx * bw2, by - ny * bw2);
+      ctx.lineTo(bx + nx * bw2, by + ny * bw2);
+      ctx.stroke();
+    }
     // Bright core.
     const core = ctx.createLinearGradient(start.x, start.y, end.x, end.y);
     core.addColorStop(0, `rgba(255,248,214,${0.26 * vis + 0.08})`);
@@ -1359,6 +1794,28 @@ function drawDriftFog(ctx, state, view, t) {
     ctx.ellipse(p.x, p.y, r, r * 0.44, 0, 0, 6.283);
     ctx.fill();
   }
+  // A second, denser core inside each drifting bank, offset downwind.
+  for (const blob of state.fogBlobs) {
+    const p = project(view, blob.x + 0.35, blob.y + 0.2, 18);
+    const r = blob.r * view.tw * 0.40;
+    const g = ctx.createRadialGradient(p.x, p.y, 3, p.x, p.y, r);
+    g.addColorStop(0, 'rgba(205,226,224,0.40)');
+    g.addColorStop(1, 'rgba(205,226,224,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, r, r * 0.46, 0, 0, 6.283);
+    ctx.fill();
+  }
+  // Foreground mist along the near edge: depth in front of the board,
+  // kept below the HUD stack and very faint.
+  {
+    const fy = view.h * 0.985;
+    const g = ctx.createLinearGradient(0, fy - 90 * s, 0, view.h);
+    g.addColorStop(0, 'rgba(150,180,182,0)');
+    g.addColorStop(1, 'rgba(150,180,182,0.13)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, fy - 90 * s, view.w, 90 * s);
+  }
   // Slow mist sheets crossing the whole harbour.
   for (let i = 0; i < 3; i++) {
     const speed = 9 + i * 5;
@@ -1389,6 +1846,36 @@ export function drawWorld(ctx, state, view, t) {
   }
 
   drawRoute(ctx, state, view);
+  drawDecisionPath(ctx, state, view, t);
+  if (state.anchor && state.mode !== 'title') {
+    // Dropped anchor: gold ring, anchor glyph and label at the checkpoint.
+    const s = view.scale;
+    const a = project(view, state.anchor.x + 0.5, state.anchor.y + 0.5, 11);
+    ctx.strokeStyle = `rgba(246,231,168,${0.65 + 0.3 * Math.sin(t * 4)})`;
+    ctx.lineWidth = 2.4 * s;
+    ctx.beginPath();
+    ctx.ellipse(a.x, a.y + 2 * s, 15 * s, 6.2 * s, 0, 0, 6.283);
+    ctx.stroke();
+    ctx.strokeStyle = PAL.lamp;
+    ctx.lineWidth = 2.6 * s;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(a.x, a.y - 20 * s); ctx.lineTo(a.x, a.y - 4 * s);
+    ctx.moveTo(a.x - 5 * s, a.y - 15 * s); ctx.lineTo(a.x + 5 * s, a.y - 15 * s);
+    ctx.moveTo(a.x - 7 * s, a.y - 9 * s);
+    ctx.quadraticCurveTo(a.x, a.y - 1 * s, a.x + 7 * s, a.y - 9 * s);
+    ctx.stroke();
+    ctx.beginPath(); ctx.arc(a.x, a.y - 22.5 * s, 2.6 * s, 0, 6.283); ctx.stroke();
+    ctx.fillStyle = 'rgba(10,26,40,0.9)';
+    ctx.font = `700 ${9.5 * s}px Georgia, serif`;
+    const aw = ctx.measureText('ANCHOR').width + 12 * s;
+    ctx.beginPath(); ctx.roundRect(a.x - aw / 2, a.y - 40 * s, aw, 15 * s, 7 * s); ctx.fill();
+    ctx.strokeStyle = PAL.lampDeep; ctx.lineWidth = 1.2 * s; ctx.stroke();
+    ctx.fillStyle = PAL.lamp;
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('ANCHOR', a.x, a.y - 32 * s);
+    ctx.textBaseline = 'alphabetic';
+  }
 
   const entities = [];
   for (const boat of state.decor.boats) {
@@ -1414,14 +1901,15 @@ export function drawWorld(ctx, state, view, t) {
       else if (ch === 'R') entities.push({ depth, draw: () => drawRock(ctx, view, x, y, x * 31 + y * 7, 0.95) });
       else if (ch === 'X') entities.push({ depth, draw: () => drawExitGate(ctx, state, view, x, y, t) });
       else if (ch === 'C') entities.push({ depth, draw: () => drawCheckpoint(ctx, state, view, x, y, t) });
+      else if (ch === 'T' || ch === 'U') entities.push({ depth, draw: () => drawPortal(ctx, state, view, x, y, t) });
       if ((ch === 'o' || ch === '*') && !state.oilsTaken.has(key)) {
         const { glow } = cellLight(state, x, y);
-        entities.push({ depth: depth + 0.1, draw: () => drawOilFlask(ctx, view, x, y, t, glow) });
+        entities.push({ depth: depth + 0.1, draw: () => drawOilFlask(ctx, state, view, x, y, t, glow) });
       }
     }
   }
   for (const patrol of state.guardians || []) {
-    const g = guardianAt(patrol, state.time);
+    const g = guardianAt(patrol, state.wardenTime != null ? state.wardenTime : state.time);
     entities.push({ depth: g.x + g.y + 0.55, draw: () => drawGuardian(ctx, state, view, patrol, t) });
   }
   entities.push({
