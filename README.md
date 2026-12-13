@@ -10,11 +10,14 @@ holds your weight while the beam is on it, so you crystallise bridges out
 of light, cross on their fading afterglow, dodge the red warden patrolling
 the road, and reach the vermilion EXIT gate.
 
-**18 nights · 20x13 mazes · 8 warden patrols · mirrors, prisms,
-sail-shadow, fog banks, tide gates and storm · 54 lamps to earn**
-(finish, gather every oil flask, beat par). Every run is timed,
-step-counted and charted on a harbour map that fills as you walk, with
-your gold route drawn across it.
+**124 nights in 4 acts · 20x13 mazes · 66 warden patrols · mirrors,
+prisms, sail-shadow, fog banks, tide gates, storm, twin portal rings
+and ice slicks · 8 keeper tools · 372 lamps to earn** (finish, gather
+every oil flask, beat par), plus a **Daily Harbor**, scored **Endless
+Fog** and a three-leg **Time Trial**. Every run is timed, step-counted
+and charted on a harbour map that fills as you walk, with your gold
+route drawn across it. Six night palettes cycle across the watch, so
+no two neighbouring nights share a sky.
 
 Entered in the make.fun bounty
 [Make the best maze game](https://make.fun/bounty/best-maze-game-20261212-1200).
@@ -27,34 +30,61 @@ Entered in the make.fun bounty
   direction to keep walking cell to cell; a tap mid-stride is buffered
   and runs at the next cell.
 - **Undo** `U` · **Restart** `R` · **Pause** `Esc` · **Mute** `M`.
+- **Tools `1`–`8`** (or click the slot): Anchor checkpoint, Prism Shard
+  beam fork, Oil Draught, Fog Bell, Tide Wedge, Gull Decoy, Chart
+  Flare, Swift Boots. Limited charges, refilled every night; no night
+  needs them, every night rewards them.
 - Bridges keep a fading **afterglow** for a few seconds after the beam
   leaves. If the road melts under you, you splash back to the last lamp
   with a +5s penalty.
-- On eight nights a **red warden patrols** a stretch of the main road
-  (dashed red beat, WARDEN tag). He never leaves his beat and never
-  blocks it for good — time the gap, or be marched back to the last
-  lamp with the same +5s penalty.
+- On fifty-four nights **red wardens patrol** the road (66 patrols,
+  dashed red beats, WARDEN tags, and a dotted NEXT preview of where
+  each will stand). They never leave their beats and never block them
+  for good — time the gap, or be marched back to the last lamp with
+  the same +5s penalty.
 - **Oil flasks** lengthen the afterglow. **Mirrors** fold the beam around
   corners, a **prism** forks it in two, **sails and rooftops** cut it with
   shadow, **fog banks** drink it and shorten its reach, and **tide gates**
   only stand open while light itself holds them.
+- From floor 4, **twin violet portal rings** (47 nights) jump you across
+  the harbour — a shortcut, never a requirement — and **ice slicks**
+  (37 nights) slide you in a straight line until stone stops you.
 - In the **last 10% before par** the timer pulses, the harbour edges
   darken and a heartbeat joins the score; over par, one low toll and calm.
 - Every run is **timed and counted** (time, steps, oil), charted on a
   **harbour map that fills as you explore**, and rated 1–3 lamps:
   finish, gather every flask, beat par.
 
-## The eighteen nights
+## The one hundred and twenty-four nights
 
-Eighteen 20×13 harbours, each a full maze of quays, roofs and fog-water.
+124 harbours of 20×13, organised as **twelve floors** — a tower of
+harbours, each floor themed with its own palette, mechanic focus and
+lamp tally on the title screen (Floor x/12, Night y/124). Clearing a
+floor's last night settles the floor and opens the next; difficulty
+rises floor by floor (mechanic tier, warden density, afterglow):
 
-First Light → Residual Glow → The Mirror Quay → Sail Shadow → Fog Bank →
-Double Reflection → Prism Mirror → Prism Split → Tidegate Toll →
-Gate in the Fog → Drifting Fog → Sails over Rooftops → Rooftop Crossing →
-Storm Mirrors → Storm Night → The Oilkeeper's Round → Harbor of Teeth →
-Dawn Watch. Each night teaches one new way the light can betray or save
-you — mirrors, prisms, sail-shadow, fog, tide gates, storm — then the
-combination nights stack them, and the last combines them all at dawn.
+- **Floor 1 · First Light (1-11)** — the beam, afterglow, first warden.
+- **Floor 2 · Mirror Coast (12-22)** — mirrors, prisms, tide gates.
+- **Floor 3 · Prism Deepening (23-33)** — storm, drift, two wardens.
+- **Floor 4 · Violet Rings (34-44)** — portal rings arrive (night 37).
+- **Floor 5 · Icebound Quays (45-54)** — ice slicks (night 38), fog.
+- **Floor 6 · Warden's Stairs (55-64)** — warden beats thicken.
+- **Floor 7 · Storm Ledger (65-74)** — storm light, short afterglow.
+- **Floor 8 · Fog Customs (75-84)** — drifting fog and tide gates.
+- **Floor 9 · Teeth of the Tide (85-94)** — sail, fog, gate, warden.
+- **Floor 10 · Ember Watch (95-104)** — oil rounds and rooftops.
+- **Floor 11 · Violet Squall (105-114)** — portals and ice in storm.
+- **Floor 12 · The Last Dawn (115-124)** — everything at once, ending
+  at The Last Dawn: fog, gate, sail, portal, ice and two wardens.
+
+## Modes
+
+- **Daily Harbor** — one seeded harbour per calendar date, the same for
+  every keeper, with your best lamps and time kept.
+- **Endless Fog** — harbour after harbour, each deeper: oil, chart and
+  speed build the score, falls and wardens tax it, best score kept.
+- **Time Trial** — three seeded harbours back to back on one clock,
+  the same course all week, best total kept.
 
 ## Running it
 
@@ -67,7 +97,10 @@ WebAudio in `game/src/`, split by job (guardian, chart and tools included):
 | File | Job |
 | --- | --- |
 | `game/src/main.js` | state, input, beam inertia, residual, scoring |
-| `game/src/levels.js` | the eighteen hand-built nights and their validation |
+| `game/src/levels.js` | the eighteen hand-built nights, cell legend, reachability |
+| `game/src/generator.js` | seeded generation: nights 19-124, 12 floors, Daily/Endless/Trial, solvability gate |
+| `game/src/decision.js` | shortest-road decision preview: exit steps, junction options, portal savings |
+| `game/src/tools.js` | the eight keeper tools: keys, counts, durations |
 | `game/src/beam.js` | cone ray-marching: mirrors, prism, shadow, fog |
 | `game/src/render-world.js` | isometric diorama: lighthouse, houses, boats |
 | `game/src/guardian.js` | warden patrols: beats, timing, catch rule |
@@ -75,6 +108,14 @@ WebAudio in `game/src/`, split by job (guardian, chart and tools included):
 | `game/src/render-fx.js` | particles, beam-lit rain, grain and vignette |
 | `game/src/audio.js` | synthesised score (pad, bass, melody; calm/storm/dawn moods), surf, foghorn, chimes, victory bells |
 | `game/src/prng.js` | seeded randomness and easing |
+
+Tests: `node tests/validate.mjs` (191 harbours: all 124 nights plus
+Daily/Endless/Trial samples), `node tests/logic.mjs`,
+`node tests/browser.mjs` (headless Chrome: walking, all eight tools,
+portal teleport, ice slide, floor paging, mode transitions),
+`node tests/solve.mjs` (autoplayer walks all 124 nights: every flask,
+no falls, no catches) and
+`node tests/shots.mjs` (retakes the four 1280×720 screenshots).
 
 `node main.ts` (Node ≥ 22.18) hands the entry in: it copies `game/` and
 `screenshots/` to `/output` (or `$MAKEFUN_OUTPUT_DIR`) and writes
